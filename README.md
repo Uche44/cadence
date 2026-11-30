@@ -6,7 +6,7 @@ Tagline: *Exercise that keeps pace with your life.*
 
 ## Status
 
-**Milestone 10 of 15 implemented, pending review** — red-flag stop path.
+**Milestone 11 of 15 implemented, pending review** — LLM service contract.
 
 See [MILESTONES.md](MILESTONES.md) for the full plan and [overview.md](overview.md) for the product brief. Each milestone is gated on review.
 
@@ -27,6 +27,8 @@ M8 gives you: four ordered onboarding steps for health, interests, and routine; 
 M9 gives you: a 30-second morning check-in for energy, symptoms, notes, and fixed commitments; one record per user's local day, updated in place; merged free-window previews that refresh as commitments are added, edited, or deleted; and an immediate red-flag stop signal from the check-in endpoint before any planning begins.
 
 M10 gives you: a stop state triggered by the morning check-in or from a later session; a screen that lists the user's own red flags, their emergency contact with a working `tel:` link (or explicit local-emergency guidance when there is none), and timestamped symptom notes; a day that closes as rested without a completion, skip, or streak penalty; and navigation guards that keep every movement route closed until a fresh check-in clears the stop.
+
+M11 gives you: one provider boundary that speaks the OpenAI-compatible chat-completions shape; a prompt that carries the free windows, caps, blocked tags, interests, energy, and tone without any profile identifiers; strict parsing into the block schema; typed timeout, rate-limit, provider, parse, schema, and budget errors; exactly one backoff retry for a 429 or 5xx; and hard latency and token ceilings that abort with the budget named.
 
 ## Requirements
 
@@ -156,6 +158,16 @@ A stop is a state, not a deletion. When a red flag arrives, the check-in and any
 The stop screen never shares a page with a recommendation. It lists the union of red flags from the active packs, shows the saved emergency contact with a normalised `tel:` link, or falls back to explicit guidance to call local emergency services when no dialable contact exists. Symptom notes are timestamped and kept for a later appointment.
 
 "I'm feeling better, rest for today" writes `rested_at` and touches nothing else: no completion, no skip, no streak change. A fresh check-in with no red flag clears the stop so the day can continue, while the original stop note remains as history. While a stop is active, `/today`, `/plan`, and `/progress` redirect to `/stop`, so a bookmark or a bottom-nav tap cannot walk around the decision.
+
+## LLM service
+
+Everything that talks to a model lives in `backend/app/llm/`. The rest of the app uses the `CompletionProvider` interface, so a second provider is a new client rather than a change to prompt assembly, parsing, or the safety gate. `OpenAICompatibleProvider` is the one HTTP implementation; the suite swaps it for `httpx.MockTransport` at two different base URLs to prove the boundary is real.
+
+The prompt carries the free windows, the resolved intensity and duration caps, blocked tags, interests, energy, and the tone constraints. It never carries a user id, email address, or display name. The model is asked for a JSON object containing blocks with a title, intensity, duration, start, end, and tag list.
+
+Parsing is strict rather than forgiving. Malformed JSON is a typed parse error; a missing field is a schema error whose `field` names the dotted path, such as `blocks.0.title`. A duration that contradicts its start and end is rejected rather than quietly accepted.
+
+A 429 or a 5xx gets exactly one backoff retry before the typed error propagates. Latency and token budgets are enforced around every call; exceeding one aborts and names the budget (`latency`, `prompt_tokens`, `completion_tokens`, or `total_tokens`). Token counts come from the provider when reported, and fall back to a documented four-characters-per-token estimate only when they are not. The API key appears only in the request header: never in logs, exception messages, or the request body.
 
 ## Database
 
