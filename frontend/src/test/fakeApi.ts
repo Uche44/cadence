@@ -11,6 +11,7 @@ import type {
   SymptomOption,
 } from '../api/checkin'
 import type { OnboardingData, OnboardingOption, OnboardingRules } from '../api/onboarding'
+import type { StopState, SymptomNote } from '../api/stop'
 
 export const TEST_USER: AuthUser = {
   id: 'user-1',
@@ -187,6 +188,9 @@ const COMPLETE_PROFILE: OnboardingData['profile'] = {
   wake_minute: 390,
   bed_minute: 1335,
   doctor_clearance: false,
+  emergency_contact_name: null,
+  emergency_contact_phone: null,
+  emergency_contact_relationship: null,
 }
 
 export function completeOnboarding(
@@ -255,6 +259,12 @@ interface FakeApiOptions {
   me?: AuthUser | null
   /** The onboarding state to serve. Defaults to complete once signed in. */
   onboarding?: OnboardingData
+  /** Start the fake day already stopped or rested. */
+  stop?: {
+    stoppedAt?: string | null
+    restedAt?: string | null
+    notes?: SymptomNote[]
+  }
   onLogin?: () => Response
   onSignup?: () => Response
 }
@@ -408,11 +418,23 @@ function freeWindows(
  * A small stand-in for the API, so screen tests exercise real request shapes
  * instead of mocking the client module out of existence.
  */
-export function installFakeApi({ me = null, onboarding, onLogin, onSignup }: FakeApiOptions = {}) {
+export function installFakeApi({
+  me = null,
+  onboarding,
+  stop: stopSeed,
+  onLogin,
+  onSignup,
+}: FakeApiOptions = {}) {
   let signedIn = me !== null
   let state: OnboardingData | null = onboarding ?? null
   let checkin: CheckinData | null = null
   let commitmentCounter = 0
+  let noteCounter = 0
+  let stop = {
+    stoppedAt: stopSeed?.stoppedAt ?? null,
+    restedAt: stopSeed?.restedAt ?? null,
+    notes: stopSeed?.notes ?? [],
+  }
 
   const current = (): OnboardingData => {
     if (!state) state = completeOnboarding()
@@ -441,6 +463,59 @@ export function installFakeApi({ me = null, onboarding, onLogin, onSignup }: Fak
       options: { symptoms: SYMPTOM_OPTIONS },
       planning: onboardingState.planning,
     }
+  }
+
+  const emergencyContact = (): StopState['emergency_contact'] => {
+    const profile = current().profile
+    const phone = profile.emergency_contact_phone?.trim() ?? ''
+    const digits = phone.replace(/\D/g, '')
+    if (digits.length < 3) return null
+    const normalized = phone.startsWith('+') ? `+${digits}` : digits
+    return {
+      name: profile.emergency_contact_name?.trim() || 'Emergency contact',
+      relationship: profile.emergency_contact_relationship?.trim() || null,
+      phone,
+      tel: `tel:${normalized}`,
+    }
+  }
+
+  const stopState = (): StopState => {
+    const base = checkinState()
+    const contact = emergencyContact()
+    return {
+      date: base.date,
+      active: stop.stoppedAt !== null && stop.restedAt === null,
+      rested: stop.restedAt !== null,
+      stopped_at: stop.stoppedAt,
+      rested_at: stop.restedAt,
+      checkin_id: base.exists ? 'checkin-1' : null,
+      red_flag_symptoms: current().rules.red_flags,
+      matched: base.red_flag?.matched ?? [],
+      guidance:
+        base.red_flag?.guidance ??
+        'Stop for today. If these symptoms are severe, or do not settle within a few minutes, seek medical help.',
+      emergency_contact: contact,
+      emergency_guidance: contact
+        ? `Call ${contact.name} now. If you cannot reach them, call your local emergency services.`
+        : 'No emergency contact is saved. Call your local emergency services number now. If you cannot, ask someone nearby to call for you.',
+      notes: stop.notes,
+    }
+  }
+
+  const recordStop = (symptoms: string[]) => {
+    if (stop.stoppedAt === null) {
+      stop.stoppedAt = '2026-11-28T09:00:00Z'
+      noteCounter += 1
+      stop.notes = [
+        {
+          id: `note-${noteCounter}`,
+          note: `Reported red flags: ${symptoms.join('; ')}`,
+          recorded_at: '2026-11-28T09:00:00Z',
+        },
+        ...stop.notes,
+      ]
+    }
+    stop.restedAt = null
   }
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -478,6 +553,8 @@ export function installFakeApi({ me = null, onboarding, onLogin, onSignup }: Fak
       state = null
       checkin = null
       commitmentCounter = 0
+      noteCounter = 0
+      stop = { stoppedAt: null, restedAt: null, notes: [] }
       return noContent()
     }
 
@@ -541,6 +618,62 @@ export function installFakeApi({ me = null, onboarding, onLogin, onSignup }: Fak
       })
     }
 
+    if (url.includes('/api/profile') && method === 'PUT') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      const body = init?.body ? JSON.parse(String(init.body)) : {}
+      const previous = current()
+      state = { ...previous, profile: { ...previous.profile, ...body } }
+      return json(state)
+    }
+
+    if (url.includes('/api/stop/rest') && method === 'POST') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      if (stop.stoppedAt === null) {
+        return json({ detail: 'There is no stop to close for today.' }, 409)
+      }
+      stop.restedAt = stop.restedAt ?? '2026-11-28T10:00:00Z'
+      return json(stopState())
+    }
+
+    if (url.includes('/api/stop/notes') && method === 'POST') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      const body = init?.body ? JSON.parse(String(init.body)) : {}
+      noteCounter += 1
+      stop.notes = [
+        {
+          id: `note-${noteCounter}`,
+          note: String(body.note ?? '').trim(),
+          recorded_at: '2026-11-28T09:30:00Z',
+        },
+        ...stop.notes,
+      ]
+      return json(stopState())
+    }
+
+    if (url.includes('/api/stop') && method === 'GET') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      return json(stopState())
+    }
+
+    if (url.includes('/api/stop') && method === 'POST') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      const previous = checkinState()
+      if (!previous.exists) {
+        return json({ detail: 'Check in first so today has a record to stop.' }, 409)
+      }
+      const body = init?.body ? JSON.parse(String(init.body)) : {}
+      const symptoms: string[] = body.symptoms ?? []
+      if (symptoms.length > 0) {
+        const merged = [...previous.symptoms]
+        for (const symptom of symptoms) {
+          if (!merged.includes(symptom)) merged.push(symptom)
+        }
+        checkin = { ...previous, symptoms: merged, red_flag: stopFor(merged) }
+      }
+      recordStop(checkin?.symptoms ?? [])
+      return json(stopState())
+    }
+
     if (url.includes('/api/checkin/preview') && method === 'POST') {
       if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
       const body = init?.body ? JSON.parse(String(init.body)) : {}
@@ -590,6 +723,7 @@ export function installFakeApi({ me = null, onboarding, onLogin, onSignup }: Fak
         }
       })
       const symptoms: string[] = body.symptoms ?? []
+      const redFlag = stopFor(symptoms)
       checkin = {
         ...previous,
         exists: true,
@@ -598,9 +732,17 @@ export function installFakeApi({ me = null, onboarding, onLogin, onSignup }: Fak
         notes: body.notes ?? null,
         commitments,
         windows: freeWindows(commitments, previous.day_start_minute, previous.day_end_minute),
-        red_flag: stopFor(symptoms),
+        red_flag: redFlag,
         planning: current().planning,
       }
+
+      if (redFlag) {
+        recordStop(symptoms)
+      } else {
+        stop.stoppedAt = null
+        stop.restedAt = null
+      }
+
       return json(checkin)
     }
 

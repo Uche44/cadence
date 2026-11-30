@@ -41,6 +41,7 @@ from app.onboarding.service import snapshot
 from app.safety.models import EffectiveRules
 from app.safety.registry import PackRegistry
 from app.safety.validation import StopSignal, find_red_flags, red_flag_stop
+from app.stop.service import clear_stop, mark_stopped
 from app.timeutil import to_minutes
 
 router = APIRouter(
@@ -328,7 +329,8 @@ def save_checkin(
     session = factory()
     try:
         day = local_today(now, utc_offset_minutes)
-        upsert_checkin(
+        found = snapshot(session, user, registry)
+        checkin = upsert_checkin(
             session,
             user.id,
             day,
@@ -337,6 +339,22 @@ def save_checkin(
             notes=payload.notes,
             commitments=_inputs(payload.commitments),
         )
+
+        # A red flag stops the day before any planning can see it. A fresh
+        # check-in with no red flag reopens it; the stop note remains as history.
+        signal = red_flag_stop(payload.symptoms, found.rules)
+        if signal is not None:
+            mark_stopped(
+                session,
+                user,
+                checkin,
+                symptoms=list(signal.matched),
+                note=payload.notes,
+                now=now,
+            )
+        else:
+            clear_stop(checkin)
+
         session.commit()
         return _read_state(session, user, registry, now, utc_offset_minutes)
     finally:

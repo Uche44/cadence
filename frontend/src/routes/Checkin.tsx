@@ -12,6 +12,7 @@ import type {
   SymptomOption,
 } from '../api/checkin'
 import { useAuth } from '../auth/context'
+import { useStop } from '../stop/context'
 import { Card, CardTitle } from '../components/Card'
 import { Chip } from '../components/Chip'
 import { Input } from '../components/Input'
@@ -58,6 +59,7 @@ function totalMinutes(windows: CheckinWindow[]): number {
 
 export function Checkin() {
   const { user } = useAuth()
+  const { refresh: refreshStop } = useStop()
   const navigate = useNavigate()
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -240,9 +242,17 @@ export function Checkin() {
       setData(next)
       setWindows(next.windows)
       setRedFlag(next.red_flag)
-      if (!next.red_flag) {
-        navigate('/today', { replace: true })
+
+      // The server has already stopped the day if this check-in carries a red
+      // flag. Refresh the shared state before navigating so the guard and the
+      // stop screen agree immediately.
+      try {
+        await refreshStop()
+      } catch {
+        // The stop screen shows its own retry; the save itself succeeded.
       }
+
+      navigate(next.red_flag ? '/stop' : '/today', { replace: true })
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Something went wrong. Try again.')
     } finally {

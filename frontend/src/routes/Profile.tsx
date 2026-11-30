@@ -1,21 +1,119 @@
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
+import { ApiError } from '../api/auth'
+import type { OnboardingData, ProfilePatch } from '../api/onboarding'
 import { useAuth } from '../auth/context'
 import { pillButtonClasses } from '../components/buttonStyles'
 import { Card, CardBody, CardTitle } from '../components/Card'
+import { Input } from '../components/Input'
 import { PillButton } from '../components/PillButton'
 import { useOnboarding } from '../onboarding/context'
 import { RulesSummary } from '../onboarding/RulesSummary'
 import { formatTime } from '../onboarding/time'
+import { useStop } from '../stop/context'
+
+interface EmergencyContactCardProps {
+  profile: OnboardingData['profile']
+  onSave: (patch: ProfilePatch) => Promise<unknown>
+}
+
+function EmergencyContactCard({ profile, onSave }: EmergencyContactCardProps) {
+  const [name, setName] = useState(profile.emergency_contact_name ?? '')
+  const [phone, setPhone] = useState(profile.emergency_contact_phone ?? '')
+  const [relationship, setRelationship] = useState(profile.emergency_contact_relationship ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+
+  const save = async () => {
+    setSaving(true)
+    setError(null)
+    setSaved(false)
+    try {
+      await onSave({
+        emergency_contact_name: name.trim() || null,
+        emergency_contact_phone: phone.trim() || null,
+        emergency_contact_relationship: relationship.trim() || null,
+      })
+      setSaved(true)
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError ? caught.message : 'We could not save your contact. Try again.',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardTitle>Emergency contact</CardTitle>
+      <CardBody>Shown on the stop screen if you ever need to pause for the day.</CardBody>
+      <div className="mt-3 flex flex-col gap-3">
+        <Input
+          label="Name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="David Jenkins"
+        />
+        <Input
+          label="Relationship"
+          value={relationship}
+          onChange={(event) => setRelationship(event.target.value)}
+          placeholder="Spouse"
+        />
+        <Input
+          label="Phone"
+          type="tel"
+          value={phone}
+          onChange={(event) => setPhone(event.target.value)}
+          placeholder="(555) 019-2834"
+        />
+      </div>
+      {error ? (
+        <p className="mt-2 text-body-sm text-danger-ink" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {saved ? (
+        <p className="mt-2 text-body-sm text-ink" role="status">
+          Emergency contact saved.
+        </p>
+      ) : null}
+      <PillButton
+        variant="secondary"
+        className="mt-3"
+        disabled={saving}
+        onClick={() => void save()}
+      >
+        {saving ? 'Saving…' : 'Save emergency contact'}
+      </PillButton>
+    </Card>
+  )
+}
 
 export function Profile() {
   const { user, signOut } = useAuth()
-  const { data } = useOnboarding()
+  const { data, editProfile } = useOnboarding()
+  const { refresh: refreshStop } = useStop()
   const navigate = useNavigate()
 
   const handleSignOut = async () => {
     navigate('/', { replace: true })
     await signOut()
+  }
+
+  const saveEmergencyContact = async (patch: ProfilePatch) => {
+    const next = await editProfile(patch)
+    // The stop screen reads the contact from its own snapshot, so refresh it
+    // now rather than making the user reload before the number appears.
+    try {
+      await refreshStop()
+    } catch {
+      // The stop screen has its own retry; saving the contact still succeeded.
+    }
+    return next
   }
 
   const equipmentLabels =
@@ -60,6 +158,8 @@ export function Profile() {
                 : 'No equipment selected.'}
             </p>
           </Card>
+
+          <EmergencyContactCard profile={data.profile} onSave={saveEmergencyContact} />
 
           <Card>
             <CardTitle>What you enjoy</CardTitle>

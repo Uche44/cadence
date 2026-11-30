@@ -190,6 +190,12 @@ class Checkin(Base):
     symptoms: Mapped[list[str]] = mapped_column(StringList, default=list)
     notes: Mapped[str | None] = mapped_column(Text)
 
+    # A red flag stops the day without deleting it. The timestamps keep the
+    # decision legible later: when the stop happened, and when the user chose to
+    # close the day as rested instead of trying to complete anything.
+    stopped_at: Mapped[datetime | None] = mapped_column(UtcTimestamp)
+    rested_at: Mapped[datetime | None] = mapped_column(UtcTimestamp)
+
     created_at: Mapped[datetime] = mapped_column(UtcTimestamp, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp, default=utcnow, onupdate=utcnow)
 

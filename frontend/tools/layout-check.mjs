@@ -19,7 +19,92 @@ import { chromium } from 'playwright-core'
 const WIDTHS = [320, 390, 430]
 // The app is gated now, so the two states are checked separately.
 const SIGNED_OUT_PATHS = ['/', '/signup', '/login']
-const SIGNED_IN_PATHS = ['/today', '/design']
+const SIGNED_IN_PATHS = ['/today', '/design', '/stop']
+
+// A complete setup so the signed-in screens render their real content rather
+// than a "could not load your setup" error. The stop state is switched on only
+// for `/stop`; every other signed-in screen must see an open day.
+const ONBOARDING = {
+  completed_step: 4,
+  resume_step: 4,
+  completed: true,
+  profile: {
+    conditions: [],
+    interests: ['Music & dancing', 'Walking in nature', 'Gardening'],
+    equipment: ['bodyweight'],
+    wake_minute: 390,
+    bed_minute: 1335,
+    doctor_clearance: false,
+    emergency_contact_name: 'David Jenkins',
+    emergency_contact_phone: '(555) 019-2834',
+    emergency_contact_relationship: 'Spouse',
+  },
+  rules: {
+    pack_ids: ['baseline'],
+    max_intensity: 'moderate',
+    max_block_minutes: 30,
+    min_block_minutes: 5,
+    max_daily_minutes: 60,
+    blocked_tags: [],
+    red_flags: [
+      'Chest pain or pressure',
+      'Sudden dizziness or lightheadedness',
+      'Shortness of breath that does not ease at rest',
+      'Severe nausea or irregular pulse',
+    ],
+    sources: ['WHO 2020 Guidelines on physical activity and sedentary behaviour'],
+    guidance: [],
+    requires_doctor_clearance: false,
+    is_conservative: false,
+    notices: [],
+    fingerprint: 'baseline-fingerprint',
+  },
+  eligible_exercises: [],
+  consent: {
+    version: '2026-11',
+    accepted: true,
+    accepted_at: '2026-11-26T09:00:00Z',
+  },
+  planning: { ready: true, blocked_reason: null, message: null },
+  options: { conditions: [], interests: [], equipment: [] },
+}
+
+const STOP_ACTIVE = {
+  date: '2026-11-28',
+  active: true,
+  rested: false,
+  stopped_at: '2026-11-28T09:00:00Z',
+  rested_at: null,
+  checkin_id: 'checkin-1',
+  red_flag_symptoms: ONBOARDING.rules.red_flags,
+  matched: ['chest pain, pressure or tightness'],
+  guidance:
+    'Stop for today. If these symptoms are severe, or do not settle within a few minutes, seek medical help.',
+  emergency_contact: {
+    name: 'David Jenkins',
+    relationship: 'Spouse',
+    phone: '(555) 019-2834',
+    tel: 'tel:5550192834',
+  },
+  emergency_guidance:
+    'Call David Jenkins now. If you cannot reach them, call your local emergency services.',
+  notes: [
+    {
+      id: 'note-1',
+      note: 'Reported red flags: chest pain, pressure or tightness',
+      recorded_at: '2026-11-28T09:00:00Z',
+    },
+  ],
+}
+
+const STOP_INACTIVE = {
+  ...STOP_ACTIVE,
+  active: false,
+  stopped_at: null,
+  checkin_id: null,
+  matched: [],
+  notes: [],
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -33,15 +118,22 @@ const MIME_TYPES = {
 
 function startServer(root) {
   let signedIn = false
+  let stopped = false
+  const sendJson = (response, body, status = 200) => {
+    response.writeHead(status, { 'content-type': 'application/json' })
+    response.end(JSON.stringify(body))
+  }
+
   const server = createServer((request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname)
 
     if (pathname === '/api/auth/me') {
-      response.writeHead(signedIn ? 200 : 401, { 'content-type': 'application/json' })
-      response.end(
+      sendJson(
+        response,
         signedIn
-          ? JSON.stringify({ id: 'u1', email: 'ada@example.com', display_name: 'Ada Lovelace' })
-          : JSON.stringify({ detail: 'Sign in to continue.' }),
+          ? { id: 'u1', email: 'ada@example.com', display_name: 'Ada Lovelace' }
+          : { detail: 'Sign in to continue.' },
+        signedIn ? 200 : 401,
       )
       return
     }
@@ -49,8 +141,17 @@ function startServer(root) {
     // The app probes the API on load; answer honestly so screenshots are not
     // dominated by an offline banner that has nothing to do with layout.
     if (pathname === '/api/health') {
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ status: 'ok', version: '0.1.0', server_time: 'now' }))
+      sendJson(response, { status: 'ok', version: '0.1.0', server_time: 'now' })
+      return
+    }
+
+    if (pathname === '/api/onboarding') {
+      sendJson(response, ONBOARDING)
+      return
+    }
+
+    if (pathname === '/api/stop') {
+      sendJson(response, stopped ? STOP_ACTIVE : STOP_INACTIVE)
       return
     }
 
@@ -78,6 +179,9 @@ function startServer(root) {
         baseUrl: `http://127.0.0.1:${address.port}`,
         setSignedIn: (value) => {
           signedIn = value
+        },
+        setStopped: (value) => {
+          stopped = value
         },
       })
     })
@@ -151,7 +255,7 @@ if (invokedDirectly) {
   const screenshotsDir = join(frontendRoot, '..', 'screenshots')
   mkdirSync(screenshotsDir, { recursive: true })
 
-  const { server, baseUrl, setSignedIn } = await startServer(dist)
+  const { server, baseUrl, setSignedIn, setStopped } = await startServer(dist)
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
     args: ['--no-sandbox'],
@@ -173,13 +277,14 @@ if (invokedDirectly) {
         setSignedIn(authenticated)
 
         for (const path of paths) {
+          setStopped(authenticated && path === '/stop')
           await page.goto(`${baseUrl}${path}`, { waitUntil: 'networkidle' })
           const result = await measure(page, width, path)
           problems.push(...result.problems)
 
           const slug = path === '/' ? 'welcome' : path.replace(/\//g, '-').replace(/^-/, '')
           await page.screenshot({
-            path: join(screenshotsDir, `m7-${width}-${slug}.png`),
+            path: join(screenshotsDir, `m10-${width}-${slug}.png`),
             fullPage: true,
           })
         }
@@ -189,6 +294,7 @@ if (invokedDirectly) {
     }
 
     setSignedIn(true)
+    setStopped(false)
     const navPage = await browser.newPage({ viewport: { width: 390, height: 900 } })
     await navPage.goto(`${baseUrl}/today`, { waitUntil: 'networkidle' })
     const navState = await navPage.evaluate(() => {

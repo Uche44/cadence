@@ -6,7 +6,7 @@ Tagline: *Exercise that keeps pace with your life.*
 
 ## Status
 
-**Milestone 9 of 15 implemented, pending review** — morning check-in and commitments.
+**Milestone 10 of 15 implemented, pending review** — red-flag stop path.
 
 See [MILESTONES.md](MILESTONES.md) for the full plan and [overview.md](overview.md) for the product brief. Each milestone is gated on review.
 
@@ -25,6 +25,8 @@ M7 gives you: real accounts, hardened session cookies, a server-side logout, sig
 M8 gives you: four ordered onboarding steps for health, interests, and routine; server-side validation and step resumption; the resolved safety caps shown back to the user; a real doctor-clearance gate that explains itself instead of failing; a versioned consent record that closes the app until accepted; and profile edits that re-resolve the rules and mark plans built under old rules as stale.
 
 M9 gives you: a 30-second morning check-in for energy, symptoms, notes, and fixed commitments; one record per user's local day, updated in place; merged free-window previews that refresh as commitments are added, edited, or deleted; and an immediate red-flag stop signal from the check-in endpoint before any planning begins.
+
+M10 gives you: a stop state triggered by the morning check-in or from a later session; a screen that lists the user's own red flags, their emergency contact with a working `tel:` link (or explicit local-emergency guidance when there is none), and timestamped symptom notes; a day that closes as rested without a completion, skip, or streak penalty; and navigation guards that keep every movement route closed until a fresh check-in clears the stop.
 
 ## Requirements
 
@@ -146,6 +148,14 @@ Every candidate plan is validated before it can reach a person. The gate reports
 When generation fails validation, times out, or returns something unparseable, `build_fallback_plan` produces a plan from the same free windows. It is intentionally unimaginative: ten-minute gentle blocks at the start of each window, lowest intensity, tags filtered against the blocked list, daily allowance respected by truncating rather than squeezing blocks below the minimum. If no window is long enough it returns an empty plan with a stated reason rather than inventing a session.
 
 Red-flag symptoms short-circuit the whole pipeline: `red_flag_stop` returns a stop signal and no plan is generated, validated, or shown. Matching tolerates honest wording — "lightheaded" against "lightheadedness", "chest pain" against "chest pain, pressure or tightness" — but not bare body parts, so "knee pain" stays an ordinary report.
+
+## Red-flag stop
+
+A stop is a state, not a deletion. When a red flag arrives, the check-in and any existing plan stay in the database: the check-in gains `stopped_at`, and the plan moves to `stopped`. A later export can therefore tell the truth about what happened that day.
+
+The stop screen never shares a page with a recommendation. It lists the union of red flags from the active packs, shows the saved emergency contact with a normalised `tel:` link, or falls back to explicit guidance to call local emergency services when no dialable contact exists. Symptom notes are timestamped and kept for a later appointment.
+
+"I'm feeling better, rest for today" writes `rested_at` and touches nothing else: no completion, no skip, no streak change. A fresh check-in with no red flag clears the stop so the day can continue, while the original stop note remains as history. While a stop is active, `/today`, `/plan`, and `/progress` redirect to `/stop`, so a bookmark or a bottom-nav tap cannot walk around the decision.
 
 ## Database
 
