@@ -114,3 +114,23 @@ def test_repository_contains_no_committed_credentials() -> None:
             offenders.append(str(path.relative_to(REPO_ROOT)))
 
     assert offenders == [], f"possible credentials committed in: {offenders}"
+
+
+def test_the_built_frontend_bundle_contains_no_credentials() -> None:
+    """The artifact a browser downloads is scanned, not just the source."""
+    dist = REPO_ROOT / "frontend" / "dist"
+    if not dist.is_dir():
+        pytest.skip("frontend build is absent; run npm run build first")
+
+    offenders: list[str] = []
+    for path in dist.rglob("*"):
+        if not path.is_file() or path.suffix not in {".js", ".html", ".css"}:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        if find_credentials(text):
+            offenders.append(str(path.relative_to(REPO_ROOT)))
+
+    assert offenders == [], f"possible credentials in the built bundle: {offenders}"

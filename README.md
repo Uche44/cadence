@@ -6,7 +6,7 @@ Tagline: *Exercise that keeps pace with your life.*
 
 ## Status
 
-**Milestone 14 of 15 implemented, pending review** — re-plan and evening wrap-up.
+**Milestone 15 of 15 implemented, pending review** — progress, profile, hardening, and deploy.
 
 See [MILESTONES.md](MILESTONES.md) for the full plan and [overview.md](overview.md) for the product brief. Each milestone is gated on review.
 
@@ -35,6 +35,8 @@ M12 gives you: one generation pipeline from free windows and resolved rules to a
 M13 gives you: a session player with a wall-clock countdown that pauses, resumes, and survives a throttled tab without lying; a short warm-up, main movement, and cool-down derived from the block; step-by-step skipping; a safety route to the stop screen from every step; and a wake lock while running that degrades quietly when the browser refuses. Leaving early writes nothing, so a partial attempt stays planned, while reaching the end records the block as done with the actual elapsed time.
 
 M14 gives you: re-planning that changes only the future — completed blocks keep their identity, passed windows are never reused, and “energy dropped”, “only 5 minutes left”, and “shift ran late” each reshape the remaining plan without skipping the validator. The evening wrap-up counts what actually happened, asks for a reason when a session is skipped, records one felt rating, and locks the day. Reopening is explicit and recorded, and a re-plan cannot touch a locked day.
+
+M15 gives you: a progress screen where active minutes come only from completed blocks, pacing has a stated definition and a defined zero, the streak treats rest as neutral and a missed day as a reset, and the movement breakdown rounds to exactly 100%. A profile that edits conditions, interests, equipment, or routine re-resolves the rules and marks old plans stale; account deletion removes every row in one sweep. Offline, a reload restores the last read-only plan with an explicit “saved copy” banner and no actions. Production checks cover the health endpoint, same-origin static assets, secure cookies, a credential scan of the built bundle, installability, and a repo-wide persona-name scan, plus one end-to-end journey from sign-up to progress.
 
 ## Requirements
 
@@ -196,6 +198,20 @@ Skipping a step advances without marking it complete. Reaching the end records t
 `POST /api/plan` accepts an optional reason: `energy_dropped`, `five_minutes`, or `shift_ran_late`. A re-plan keeps completed blocks by identity, rebuilds only unfinished ones, and clips every window to the current local minute, so the morning cannot reappear at noon. Energy dropped lowers the intensity cap one step; five minutes caps the remaining daily total and block length at five; shift ran late uses the commitments as they stand after the check-in was updated. Every path still goes through the same validator and fallback.
 
 The wrap-up reads its counts from block statuses, so “2 of 3” and 67% cannot disagree with the timeline. A planned block can be marked done or skipped; a skip needs one of the offered reasons and that reason is stored on the completion. One felt rating is recorded for the day, and wrapping up sets `wrapped_at`, which locks re-planning. Reopening sets `reopened_at` and is recorded rather than erased.
+
+## Progress, profile, and offline
+
+`GET /api/progress` aggregates the user's local calendar week (Monday to Sunday). Active minutes and completed sessions count only blocks whose status is `done`; planned and skipped blocks contribute zero. Pacing rate is the share of finished sessions that were completed, stated in the response as `pacing_definition`; with no finished sessions it is `0`, never `NaN`. The streak counts consecutive days with at least one completion, skips rested or stopped days without extending or breaking it, and stops at the first fully missed day. Breakdown percentages use largest-remainder rounding, so they sum to exactly 100. There is no clinical-insight element: the field is always `null` because Cadence does not infer correlations from a handful of sessions.
+
+The profile screen edits the same intake the onboarding steps collect. Saving conditions, interests, equipment, or routine re-resolves the rule set immediately; if the fingerprint changed, every plan still in play is marked stale in the same transaction. Deleting the account runs one `DELETE` on the user row, and SQLite foreign keys cascade through the profile, consent, sessions, check-ins, commitments, plans, blocks, completions, and notes. The test sweeps every table afterwards.
+
+The service worker precaches the app shell and never handles `/api/`. On a reload without a network, the shell restores the last known user, setup, stop state, and plan from validated local caches, then shows the plan as a read-only “saved copy” with the time it was saved and no Start, build, or re-plan actions. The banner says plainly that it is not today's current plan. Signing out or deleting the account clears those caches.
+
+## Deployment checks
+
+Production refuses to boot without `CADENCE_SECRET_KEY`, `CADENCE_LLM_API_KEY`, and `CADENCE_LLM_MODEL`, naming each missing value. The same process serves the API and the built frontend, so no CORS configuration exists. Under HTTPS the session cookie is `Secure`, `HttpOnly`, `SameSite=Lax`, and `Path=/`. `/api/health` reports only status, version, and time.
+
+`make build` produces the bundle, `make check-pwa` verifies the manifest, icons, service worker, precache, and self-hosted font, and `make verify` runs lint, both suites, the build, the PWA check, real Chromium layout checks, and the harness. The credential scanner reads the source and, when a build is present, the shipped JavaScript, HTML, and CSS. A separate scan fails if the reference persona's name appears in shipped strings.
 
 ## Database
 

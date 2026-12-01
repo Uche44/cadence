@@ -11,6 +11,7 @@ import type {
   SymptomOption,
 } from '../api/checkin'
 import type { OnboardingData, OnboardingOption, OnboardingRules } from '../api/onboarding'
+import type { ProgressData } from '../api/progress'
 import type {
   PlanBlock,
   PlanCommitment,
@@ -281,6 +282,8 @@ interface FakeApiOptions {
   generatedPlan?: Partial<PlanData>
   /** Replace the POST response entirely, for failure-state tests. */
   onGenerate?: () => Response | Promise<Response>
+  /** Progress totals to serve. Omit for an honest empty week. */
+  progress?: Partial<ProgressData>
   onLogin?: () => Response
   onSignup?: () => Response
 }
@@ -441,6 +444,7 @@ export function installFakeApi({
   stop: stopSeed,
   plan: planSeed,
   generatedPlan,
+  progress: progressSeed,
   onGenerate,
   onLogin,
   onSignup,
@@ -759,6 +763,12 @@ export function installFakeApi({
         : json({ detail: 'Sign in to continue.' }, 401)
     }
 
+    if (url.includes('/api/auth/account') && method === 'DELETE') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      signedIn = false
+      return noContent()
+    }
+
     if (url.includes('/api/auth/login') && method === 'POST') {
       const response = onLogin
         ? onLogin()
@@ -934,6 +944,26 @@ export function installFakeApi({
     if (url.includes('/api/wrapup') && method === 'GET') {
       if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
       return json(wrapupState())
+    }
+
+    if (url.includes('/api/progress') && method === 'GET') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      return json({
+        today: '2026-11-28',
+        week_start: '2026-11-23',
+        week_end: '2026-11-29',
+        streak_days: 0,
+        active_minutes: 0,
+        completed_sessions: 0,
+        skipped_sessions: 0,
+        pacing_rate: 0,
+        pacing_definition: 'Share of finished sessions you completed.',
+        breakdown: [],
+        days: [],
+        has_data: false,
+        insight: null,
+        ...progressSeed,
+      } satisfies ProgressData)
     }
 
     if (url.includes('/api/plan') && method === 'GET') {

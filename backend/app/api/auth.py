@@ -14,7 +14,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -183,6 +183,29 @@ def logout(
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(current_user)) -> UserOut:
     return UserOut.model_validate(user)
+
+
+@router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(
+    response: Response,
+    user: User = Depends(current_user),
+    factory: sessionmaker[Session] = Depends(app_session_factory),
+) -> None:
+    """Remove the account and everything that belongs to it.
+
+    Every child table declares ``ON DELETE CASCADE`` and the engine enables
+    foreign keys, so this one statement is the whole sweep. The cookie is
+    cleared as well: a browser must not keep presenting a token for a user who
+    no longer exists.
+    """
+    session = factory()
+    try:
+        session.execute(delete(User).where(User.id == user.id))
+        session.commit()
+    finally:
+        session.close()
+
+    clear_session_cookie(response)
 
 
 def session_expiry(user: User) -> datetime | None:

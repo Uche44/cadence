@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
+import { readCachedStop, saveCachedStop } from '../api/offlineCache'
 import { fetchStopState, restForToday, saveSymptomNote } from '../api/stop'
 import type { StopState } from '../api/stop'
 import { useAuth } from '../auth/context'
@@ -40,11 +41,19 @@ export function StopProvider({ children }: { children: ReactNode }) {
       try {
         const next = await fetchStopState()
         if (!live) return
+        saveCachedStop(next)
         setData(next)
         setOwnerId(userId)
         setStatus('ready')
       } catch {
         if (!live) return
+        const cached = readCachedStop()
+        if (cached) {
+          setData(cached)
+          setOwnerId(userId)
+          setStatus('ready')
+          return
+        }
         setOwnerId(userId)
         setStatus('error')
         setError('We could not check whether today is stopped. Please try again.')
@@ -65,6 +74,7 @@ export function StopProvider({ children }: { children: ReactNode }) {
     setError(null)
     try {
       const next = await fetchStopState()
+      saveCachedStop(next)
       setData(next)
       setOwnerId(userId)
       setStatus('ready')
@@ -78,6 +88,7 @@ export function StopProvider({ children }: { children: ReactNode }) {
 
   const rest = useCallback(async () => {
     const next = await restForToday()
+    saveCachedStop(next)
     setData(next)
     setOwnerId(userId)
     setStatus('ready')
@@ -88,6 +99,7 @@ export function StopProvider({ children }: { children: ReactNode }) {
   const addNote = useCallback(
     async (note: string) => {
       const next = await saveSymptomNote(note)
+      saveCachedStop(next)
       setData(next)
       setOwnerId(userId)
       setStatus('ready')

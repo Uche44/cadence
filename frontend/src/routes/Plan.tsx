@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { fetchPlan, generatePlan } from '../api/plan'
+import { readPlanCache, savePlanCache } from '../api/planCache'
 import type { PlanBlock, PlanCommitment, PlanData, ReplanReason } from '../api/plan'
 import { pillButtonClasses } from '../components/buttonStyles'
 import { Card, CardTitle } from '../components/Card'
@@ -54,6 +55,17 @@ function timelineFor(plan: PlanData): TimelineItem[] {
   })
 }
 
+function formatSavedAt(value: string): string {
+  const saved = new Date(value)
+  if (Number.isNaN(saved.getTime())) return value
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(saved)
+}
+
 function blockStatus(block: PlanBlock): { label: string; tone: string } | null {
   if (block.status === 'done') {
     return { label: 'Done', tone: 'bg-mint text-ink' }
@@ -74,6 +86,8 @@ export function Plan() {
   const [generating, setGenerating] = useState(false)
   const [generateError, setGenerateError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const [offline, setOffline] = useState(false)
+  const [cachedAt, setCachedAt] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
@@ -81,11 +95,23 @@ export function Plan() {
     fetchPlan()
       .then((next) => {
         if (!live) return
+        savePlanCache(next)
         setPlan(next)
+        setOffline(false)
+        setCachedAt(null)
         setStatus('ready')
       })
       .catch(() => {
-        if (live) setStatus('error')
+        if (!live) return
+        const cached = readPlanCache()
+        if (cached) {
+          setPlan(cached.plan)
+          setCachedAt(cached.savedAt)
+          setOffline(true)
+          setStatus('ready')
+          return
+        }
+        setStatus('error')
       })
 
     return () => {
@@ -93,11 +119,18 @@ export function Plan() {
     }
   }, [reloadKey])
 
+  const applyPlan = (next: PlanData) => {
+    savePlanCache(next)
+    setPlan(next)
+    setOffline(false)
+    setCachedAt(null)
+  }
+
   const buildPlan = async () => {
     setGenerating(true)
     setGenerateError(null)
     try {
-      setPlan(await generatePlan())
+      applyPlan(await generatePlan())
     } catch {
       setGenerateError(GENERATION_FAILED)
     } finally {
@@ -109,7 +142,7 @@ export function Plan() {
     setGenerating(true)
     setGenerateError(null)
     try {
-      setPlan(await generatePlan(undefined, reason))
+      applyPlan(await generatePlan(undefined, reason))
     } catch {
       setGenerateError(GENERATION_FAILED)
     } finally {
@@ -117,10 +150,12 @@ export function Plan() {
     }
   }
 
+  const readOnly = offline
+
   return (
     <div className="flex flex-col gap-4 py-3">
       <p className="text-label-md text-accent-strong">Plan</p>
-      <h1 className="text-display-mobile">Today&apos;s timeline</h1>
+      <h1 className="text-display-mobile">{offline ? 'Saved plan' : "Today's timeline"}</h1>
 
       {status === 'loading' ? (
         <p className="py-4 text-body-md text-muted" role="status">
@@ -164,7 +199,20 @@ export function Plan() {
             ) : null}
           </div>
 
-          {plan.fallback ? (
+          {offline ? (
+            <Card tone="apricot">
+              <CardTitle>Offline copy</CardTitle>
+              <p className="text-body-md text-muted" role="status">
+                {cachedAt
+                  ? `This is the plan saved on this device on ${formatSavedAt(cachedAt)}.`
+                  : 'This is a plan saved on this device.'}{' '}
+                It is a saved copy, not today&apos;s current plan. Reconnect to refresh it, and
+                actions stay off until then.
+              </p>
+            </Card>
+          ) : null}
+
+          {!offline && plan.fallback ? (
             <Card tone="sky">
               <div className="flex items-start gap-3">
                 <span className="mt-0.5 shrink-0 text-accent-strong">
@@ -178,7 +226,7 @@ export function Plan() {
             </Card>
           ) : null}
 
-          {plan.stale ? (
+          {!offline && plan.stale ? (
             <Card tone="apricot">
               <p className="text-body-md text-muted" role="status">
                 {plan.message}
@@ -200,7 +248,7 @@ export function Plan() {
             </Card>
           ) : null}
 
-          {plan.state === 'no_checkin' ? (
+          {!offline && plan.state === 'no_checkin' ? (
             <Card tone="lavender-soft">
               <CardTitle>Check in first</CardTitle>
               <p className="text-body-md text-muted">{plan.message}</p>
@@ -217,7 +265,7 @@ export function Plan() {
             </Card>
           ) : null}
 
-          {plan.state === 'blocked' ? (
+          {!offline && plan.state === 'blocked' ? (
             <Card tone="apricot">
               <CardTitle>Planning is paused</CardTitle>
               <p className="text-body-md text-muted">{plan.message}</p>
@@ -234,14 +282,14 @@ export function Plan() {
             </Card>
           ) : null}
 
-          {plan.state === 'stopped' ? (
+          {!offline && plan.state === 'stopped' ? (
             <Card tone="blush">
               <CardTitle>Rest is the plan today</CardTitle>
               <p className="text-body-md text-muted">{plan.message}</p>
             </Card>
           ) : null}
 
-          {plan.state === 'empty' ? (
+          {!offline && plan.state === 'empty' ? (
             <Card tone={plan.empty_reason === 'not_generated' ? 'lavender-soft' : 'apricot'}>
               <CardTitle>
                 {plan.empty_reason === 'not_generated'
@@ -289,7 +337,7 @@ export function Plan() {
             </Card>
           ) : null}
 
-          {plan.state === 'complete' ? (
+          {!offline && plan.state === 'complete' ? (
             <Card tone="mint">
               <CardTitle>Day complete</CardTitle>
               <p className="text-body-md text-muted">{plan.message}</p>
@@ -306,7 +354,7 @@ export function Plan() {
             </Card>
           ) : null}
 
-          {plan.state === 'ready' && plan.locked ? (
+          {!offline && plan.state === 'ready' && plan.locked ? (
             <Card tone="mint">
               <CardTitle>Today is wrapped up</CardTitle>
               <p className="text-body-md text-muted">
@@ -325,7 +373,7 @@ export function Plan() {
             </Card>
           ) : null}
 
-          {plan.state === 'ready' && !plan.locked ? (
+          {!offline && plan.state === 'ready' && !plan.locked ? (
             <Card tone="lavender-soft">
               <CardTitle>Re-plan the rest of today</CardTitle>
               <p className="text-body-md text-muted">
@@ -431,6 +479,10 @@ export function Plan() {
                               className={`mt-1 inline-flex w-fit rounded-pill px-3 py-1 text-label-sm ${blockStatus(item.block)?.tone}`}
                             >
                               {blockStatus(item.block)?.label}
+                            </span>
+                          ) : readOnly ? (
+                            <span className="mt-1 inline-flex w-fit rounded-pill bg-lavender-soft px-3 py-1 text-label-sm text-muted">
+                              Saved copy
                             </span>
                           ) : (
                             <button

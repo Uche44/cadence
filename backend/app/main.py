@@ -22,6 +22,7 @@ from app.api.home import router as home_router
 from app.api.onboarding import router as onboarding_router
 from app.api.plan import router as plan_router
 from app.api.profile import router as profile_router
+from app.api.progress import router as progress_router
 from app.api.session import router as session_router
 from app.api.stop import router as stop_router
 from app.api.wrapup import router as wrapup_router
@@ -72,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(session_router, prefix=API_PREFIX)
     application.include_router(stop_router, prefix=API_PREFIX)
     application.include_router(wrapup_router, prefix=API_PREFIX)
+    application.include_router(progress_router, prefix=API_PREFIX)
     _register_api_fallback(application)
     _register_frontend(application, resolved)
     _register_error_handlers(application)

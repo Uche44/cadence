@@ -16,6 +16,7 @@ import type {
   ProfilePatch,
   RoutineAnswers,
 } from '../api/onboarding'
+import { readCachedOnboarding, saveCachedOnboarding } from '../api/offlineCache'
 import { useAuth } from '../auth/context'
 import { OnboardingContext } from './context'
 import type { OnboardingContextValue, OnboardingStatus } from './context'
@@ -31,9 +32,17 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     setError(null)
     try {
       const next = await fetchOnboarding()
+      saveCachedOnboarding(next)
       setData(next)
       setStatus('ready')
     } catch {
+      const cached = readCachedOnboarding()
+      if (cached) {
+        setData(cached)
+        setStatus('ready')
+        setError(null)
+        return
+      }
       setStatus('error')
       setError('We could not load your setup. Please try again.')
     }
@@ -49,11 +58,19 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
       try {
         const next = await fetchOnboarding()
         if (!live) return
+        saveCachedOnboarding(next)
         setData(next)
         setStatus('ready')
         setError(null)
       } catch {
         if (!live) return
+        const cached = readCachedOnboarding()
+        if (cached) {
+          setData(cached)
+          setStatus('ready')
+          setError(null)
+          return
+        }
         setStatus('error')
         setError('We could not load your setup. Please try again.')
       }
@@ -67,6 +84,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
   const apply = useCallback(
     async (call: () => Promise<OnboardingData>): Promise<OnboardingData> => {
       const next = await call()
+      saveCachedOnboarding(next)
       setData(next)
       setStatus('ready')
       setError(null)

@@ -87,6 +87,7 @@ function planCalls(fetchMock: ReturnType<typeof installFakeApi>, method: string)
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  localStorage.clear()
 })
 
 describe('home plan states', () => {
@@ -367,5 +368,34 @@ describe('plan timeline', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /build today's plan/i })).not.toBeInTheDocument()
     expect(planCalls(fetchMock, 'POST')).toHaveLength(0)
+  })
+})
+
+describe('offline plan', () => {
+  it('shows the last saved plan as a read-only copy, never as today', async () => {
+    installFakeApi({
+      me: TEST_USER,
+      onboarding: completeOnboarding(),
+      plan: {
+        state: 'ready',
+        blocks: [
+          planBlock({ id: 'block-1', start_minute: 480, end_minute: 490, title: 'Saved walk' }),
+        ],
+      },
+    })
+
+    const first = renderAt('/plan')
+    expect(await screen.findByText('Saved walk')).toBeInTheDocument()
+    first.unmount()
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+
+    renderAt('/plan')
+
+    expect(await screen.findByText('Offline copy')).toBeInTheDocument()
+    expect(screen.getByText(/not today's current plan/i)).toBeInTheDocument()
+    expect(screen.getByText('Saved walk')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /start/i })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Saved copy').length).toBeGreaterThan(0)
   })
 })

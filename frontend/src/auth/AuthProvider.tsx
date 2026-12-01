@@ -8,6 +8,7 @@ import {
   signUp as signUpRequest,
 } from '../api/auth'
 import type { AuthUser } from '../api/auth'
+import { clearOfflineData, readCachedUser, saveCachedUser } from '../api/offlineCache'
 import { AuthContext } from './context'
 import type { AuthContextValue, AuthStatus } from './context'
 
@@ -21,12 +22,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     fetchMe()
       .then((found) => {
         if (!live) return
+        if (found) {
+          saveCachedUser(found)
+        } else {
+          clearOfflineData()
+        }
         setUser(found)
         setStatus(found ? 'authenticated' : 'anonymous')
       })
       .catch(() => {
-        // A failed session check must not strand the app on a spinner.
-        if (live) setStatus('anonymous')
+        if (!live) return
+        // An unreachable server is not the same as a signed-out user. Restoring
+        // the last known user lets an offline reload reach the saved plan; every
+        // write still needs the server, so nothing is silently accepted.
+        const cached = readCachedUser()
+        if (cached) {
+          setUser(cached)
+          setStatus('authenticated')
+          return
+        }
+        setStatus('anonymous')
       })
 
     return () => {
@@ -36,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (email: string, password: string) => {
     const result = await signInRequest({ email, password })
+    saveCachedUser(result.user)
     setUser(result.user)
     setStatus('authenticated')
     return result.user
@@ -43,6 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUp = useCallback(async (displayName: string, email: string, password: string) => {
     const result = await signUpRequest({ displayName, email, password })
+    saveCachedUser(result.user)
     setUser(result.user)
     setStatus('authenticated')
     return result.user
@@ -52,6 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await signOutRequest()
     } finally {
+      clearOfflineData()
       setUser(null)
       setStatus('anonymous')
     }

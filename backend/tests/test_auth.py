@@ -12,12 +12,22 @@ import logging
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.auth.sessions import SESSION_COOKIE, hash_token
 from app.config import Settings
-from app.db import User
+from app.db import (
+    BlockStatus,
+    Checkin,
+    Completion,
+    CompletionOutcome,
+    Plan,
+    PlanBlock,
+    SymptomNote,
+    User,
+)
 from app.main import create_app
+from app.safety.models import Intensity
 
 PASSWORD = "correct horse battery"
 SIGNUP = {
@@ -401,3 +411,94 @@ def test_reading_is_not_blocked_by_origin_rules(db_client: TestClient) -> None:
     response = db_client.get("/api/auth/me", headers={"origin": "https://evil.example"})
 
     assert response.status_code == 200
+
+
+def test_deleting_the_account_removes_all_associated_data(db_client: TestClient) -> None:
+    """One sweep, then no residue in any table that belonged to the account."""
+    assert signup(db_client).status_code == 201
+    assert (
+        db_client.put(
+            "/api/onboarding/steps/1",
+            json={"conditions": ["Type 2 diabetes"], "doctor_clearance": True},
+        ).status_code
+        == 200
+    )
+    assert (
+        db_client.put(
+            "/api/onboarding/steps/2",
+            json={"interests": ["Music & dancing", "Walking in nature", "Gardening"]},
+        ).status_code
+        == 200
+    )
+    assert (
+        db_client.put(
+            "/api/onboarding/steps/3",
+            json={"wake_minute": 390, "bed_minute": 1335, "equipment": ["bodyweight"]},
+        ).status_code
+        == 200
+    )
+    assert db_client.post("/api/onboarding/consent", json={"accepted": True}).status_code == 200
+    assert (
+        db_client.put(
+            "/api/checkin",
+            json={
+                "energy": "steady",
+                "symptoms": [],
+                "notes": "A note",
+                "commitments": [{"label": "Work", "start_minute": 540, "end_minute": 600}],
+            },
+            params={"utc_offset_minutes": 0},
+        ).status_code
+        == 200
+    )
+
+    with db_client.app.state.session_factory() as session:
+        checkin = session.execute(select(Checkin)).scalar_one()
+        plan = Plan(checkin_id=checkin.id)
+        session.add(plan)
+        session.flush()
+        block = PlanBlock(
+            plan_id=plan.id,
+            position=0,
+            title="Walk",
+            intensity=Intensity.LOW,
+            start_minute=480,
+            end_minute=490,
+            tags=[],
+            status=BlockStatus.DONE,
+        )
+        session.add(block)
+        session.flush()
+        session.add(
+            Completion(
+                block_id=block.id,
+                outcome=CompletionOutcome.DONE,
+                elapsed_seconds=600,
+            )
+        )
+        session.add(SymptomNote(user_id=checkin.user_id, checkin_id=checkin.id, note="A note"))
+        session.commit()
+
+    response = db_client.delete("/api/auth/account")
+
+    assert response.status_code == 204
+    assert SESSION_COOKIE not in response.cookies
+
+    tables = (
+        "users",
+        "profiles",
+        "consents",
+        "auth_sessions",
+        "checkins",
+        "commitments",
+        "plans",
+        "plan_blocks",
+        "completions",
+        "symptom_notes",
+    )
+    with db_client.app.state.session_factory() as session:
+        for table in tables:
+            count = session.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar()
+            assert count == 0, f"{table} still has {count} row(s)"
+
+    assert db_client.get("/api/auth/me").status_code == 401

@@ -131,3 +131,7 @@ export async function signIn(input: { email: string; password: string }): Promis
 export async function signOut(): Promise<void> {
   await request<void>('/api/auth/logout', { method: 'POST' })
 }
+
+export async function deleteAccount(): Promise<void> {
+  await request<void>('/api/auth/account', { method: 'DELETE' })
+}
