@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { fetchPlan, generatePlan } from '../api/plan'
 import type { PlanBlock, PlanCommitment, PlanData } from '../api/plan'
@@ -15,8 +15,6 @@ const INTENSITY_LABEL: Record<string, string> = {
 }
 
 const GENERATION_FAILED = 'We could not build your plan just now. Please try again.'
-const START_NOTICE =
-  'Take this session at your own pace. The guided player opens in the next update.'
 
 type TimelineItem =
   | { kind: 'block'; block: PlanBlock; start: number; end: number }
@@ -70,11 +68,11 @@ function blockStatus(block: PlanBlock): { label: string; tone: string } | null {
 }
 
 export function Plan() {
+  const navigate = useNavigate()
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [plan, setPlan] = useState<PlanData | null>(null)
   const [generating, setGenerating] = useState(false)
   const [generateError, setGenerateError] = useState<string | null>(null)
-  const [started, setStarted] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
@@ -337,7 +335,7 @@ export function Plan() {
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setStarted(item.block.id)}
+                              onClick={() => navigate(`/session/${item.block.id}`)}
                               className={pillButtonClasses({
                                 variant: 'secondary',
                                 className: 'mt-2',
@@ -347,12 +345,6 @@ export function Plan() {
                               Start
                             </button>
                           )}
-
-                          {started === item.block.id ? (
-                            <p className="text-body-sm text-muted" role="status">
-                              {START_NOTICE}
-                            </p>
-                          ) : null}
                         </div>
                       </div>
                     </div>

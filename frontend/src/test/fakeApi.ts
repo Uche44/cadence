@@ -868,6 +868,21 @@ export function installFakeApi({
       return json(stopState())
     }
 
+    if (url.includes('/api/sessions/') && method === 'POST') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      const match = url.match(/\/api\/sessions\/([^/]+)\/(complete|skip)/)
+      const blockId = match?.[1] ?? ''
+      if (match?.[2] === 'skip') {
+        return json({ block_id: blockId, status: 'skipped', elapsed_seconds: null })
+      }
+      const body = init?.body ? JSON.parse(String(init.body)) : {}
+      return json({
+        block_id: blockId,
+        status: 'done',
+        elapsed_seconds: Number(body.elapsed_seconds ?? 0),
+      })
+    }
+
     if (url.includes('/api/plan') && method === 'GET') {
       if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
       return json(planState())

@@ -14,6 +14,7 @@ import { NotFound } from './routes/NotFound'
 import { Plan } from './routes/Plan'
 import { Profile } from './routes/Profile'
 import { Progress } from './routes/Progress'
+import { Session } from './routes/Session'
 import { SignUp } from './routes/SignUp'
 import { StopScreen } from './routes/Stop'
 import { Today } from './routes/Today'
@@ -134,6 +135,18 @@ export function App() {
                     <RequireReady>
                       <RequireNotStopped>
                         <Plan />
+                      </RequireNotStopped>
+                    </RequireReady>
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/session/:blockId"
+                element={
+                  <RequireAuth>
+                    <RequireReady>
+                      <RequireNotStopped>
+                        <Session />
                       </RequireNotStopped>
                     </RequireReady>
                   </RequireAuth>

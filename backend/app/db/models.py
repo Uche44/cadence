@@ -314,6 +314,7 @@ class Completion(Base):
         nullable=False,
     )
     reason: Mapped[str | None] = mapped_column(String(120))
+    elapsed_seconds: Mapped[int | None] = mapped_column(Integer)
     felt_rating: Mapped[FeltRating | None] = mapped_column(
         Enum(FeltRating, native_enum=False, create_constraint=True, length=20)
     )

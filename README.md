@@ -6,7 +6,7 @@ Tagline: *Exercise that keeps pace with your life.*
 
 ## Status
 
-**Milestone 12 of 15 implemented, pending review** — plan generation pipeline, Home & timeline.
+**Milestone 13 of 15 implemented, pending review** — exercise session player.
 
 See [MILESTONES.md](MILESTONES.md) for the full plan and [overview.md](overview.md) for the product brief. Each milestone is gated on review.
 
@@ -31,6 +31,8 @@ M10 gives you: a stop state triggered by the morning check-in or from a later se
 M11 gives you: one provider boundary that speaks the OpenAI-compatible chat-completions shape; a prompt that carries the free windows, caps, blocked tags, interests, energy, and tone without any profile identifiers; strict parsing into the block schema; typed timeout, rate-limit, provider, parse, schema, and budget errors; exactly one backoff retry for a 429 or 5xx; and hard latency and token ceilings that abort with the budget named.
 
 M12 gives you: one generation pipeline from free windows and resolved rules to a persisted plan; gates that make zero provider calls when there is no check-in, no free time, no doctor clearance, or an active stop; strict validation of every candidate; one regeneration when the first answer breaks a cap or uses a blocked tag; and a deterministic fallback that says why it is simpler. Home derives its counts and total minutes from the stored blocks rather than from anything the model claims, while the timeline merges fixed commitments as non-actionable context, orders everything chronologically, and offers Start only for a block that is still ahead.
+
+M13 gives you: a session player with a wall-clock countdown that pauses, resumes, and survives a throttled tab without lying; a short warm-up, main movement, and cool-down derived from the block; step-by-step skipping; a safety route to the stop screen from every step; and a wake lock while running that degrades quietly when the browser refuses. Leaving early writes nothing, so a partial attempt stays planned, while reaching the end records the block as done with the actual elapsed time.
 
 ## Requirements
 
@@ -180,6 +182,12 @@ The pipeline checks its gates before any model call. No check-in returns `no_che
 A generated candidate is validated by the same gate as any other plan. Invalid output, a blocked tag, zero blocks, malformed JSON, a timeout, or a provider error gets exactly one more attempt. If the second attempt is still unusable, `build_fallback_plan` persists a deterministic gentle plan and records a reason code — `intensity_above_cap`, `blocked_exercise_tag`, `invalid_plan`, `empty_output`, `malformed_output`, `timeout`, `provider_error`, or `budget` — which the API turns into neutral copy. Regeneration replaces unfinished blocks, preserves completed ones, and reindexes positions chronologically.
 
 `GET /api/home` embeds the same summary: state, block count, total minutes, completed and remaining counts, fallback, staleness, and generation time. The frontend uses those stored values directly. Home builds a plan on mount only when the state is `empty` and the reason is `not_generated`; every other state renders its explanation without a write. The timeline shows commitments as context with no action, and the server decides `can_start` so a block whose time has passed never offers Start, even if the browser clock disagrees.
+
+## Session player
+
+Starting a session writes nothing. The player fetches today's plan, finds the block, and splits its duration into a warm-up, main movement, and cool-down. The countdown is a wall-clock deadline, not a tick counter, so a backgrounded or throttled tab cannot make it drift; pause stores the remaining time and resume starts a new deadline from it.
+
+Skipping a step advances without marking it complete. Reaching the end records the block as done with `elapsed_seconds`, the time actually spent rather than the planned duration. Skipping every step records the block as skipped. Leaving early performs no write, so the block stays planned and the day carries no false completion. The stop screen is one tap away from every step, and the wake lock is released on pause, exit, and completion.
 
 ## Database
 
