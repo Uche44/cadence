@@ -6,7 +6,7 @@ Tagline: *Exercise that keeps pace with your life.*
 
 ## Status
 
-**Milestone 11 of 15 implemented, pending review** — LLM service contract.
+**Milestone 12 of 15 implemented, pending review** — plan generation pipeline, Home & timeline.
 
 See [MILESTONES.md](MILESTONES.md) for the full plan and [overview.md](overview.md) for the product brief. Each milestone is gated on review.
 
@@ -29,6 +29,8 @@ M9 gives you: a 30-second morning check-in for energy, symptoms, notes, and fixe
 M10 gives you: a stop state triggered by the morning check-in or from a later session; a screen that lists the user's own red flags, their emergency contact with a working `tel:` link (or explicit local-emergency guidance when there is none), and timestamped symptom notes; a day that closes as rested without a completion, skip, or streak penalty; and navigation guards that keep every movement route closed until a fresh check-in clears the stop.
 
 M11 gives you: one provider boundary that speaks the OpenAI-compatible chat-completions shape; a prompt that carries the free windows, caps, blocked tags, interests, energy, and tone without any profile identifiers; strict parsing into the block schema; typed timeout, rate-limit, provider, parse, schema, and budget errors; exactly one backoff retry for a 429 or 5xx; and hard latency and token ceilings that abort with the budget named.
+
+M12 gives you: one generation pipeline from free windows and resolved rules to a persisted plan; gates that make zero provider calls when there is no check-in, no free time, no doctor clearance, or an active stop; strict validation of every candidate; one regeneration when the first answer breaks a cap or uses a blocked tag; and a deterministic fallback that says why it is simpler. Home derives its counts and total minutes from the stored blocks rather than from anything the model claims, while the timeline merges fixed commitments as non-actionable context, orders everything chronologically, and offers Start only for a block that is still ahead.
 
 ## Requirements
 
@@ -168,6 +170,16 @@ The prompt carries the free windows, the resolved intensity and duration caps, b
 Parsing is strict rather than forgiving. Malformed JSON is a typed parse error; a missing field is a schema error whose `field` names the dotted path, such as `blocks.0.title`. A duration that contradicts its start and end is rejected rather than quietly accepted.
 
 A 429 or a 5xx gets exactly one backoff retry before the typed error propagates. Latency and token budgets are enforced around every call; exceeding one aborts and names the budget (`latency`, `prompt_tokens`, `completion_tokens`, or `total_tokens`). Token counts come from the provider when reported, and fall back to a documented four-characters-per-token estimate only when they are not. The API key appears only in the request header: never in logs, exception messages, or the request body.
+
+## Plan generation
+
+`GET /api/plan` is a read: it returns the stored plan or the state that explains why there is none, and it never calls a provider. `POST /api/plan` runs the pipeline and is also how a day is regenerated.
+
+The pipeline checks its gates before any model call. No check-in returns `no_checkin`; missing or stale doctor clearance returns `blocked`; an active red-flag stop returns `stopped`; no free windows, or only windows shorter than the minimum block, returns `empty` with `no_free_windows` or `windows_too_short`. Each of those paths makes zero provider calls.
+
+A generated candidate is validated by the same gate as any other plan. Invalid output, a blocked tag, zero blocks, malformed JSON, a timeout, or a provider error gets exactly one more attempt. If the second attempt is still unusable, `build_fallback_plan` persists a deterministic gentle plan and records a reason code — `intensity_above_cap`, `blocked_exercise_tag`, `invalid_plan`, `empty_output`, `malformed_output`, `timeout`, `provider_error`, or `budget` — which the API turns into neutral copy. Regeneration replaces unfinished blocks, preserves completed ones, and reindexes positions chronologically.
+
+`GET /api/home` embeds the same summary: state, block count, total minutes, completed and remaining counts, fallback, staleness, and generation time. The frontend uses those stored values directly. Home builds a plan on mount only when the state is `empty` and the reason is `not_generated`; every other state renders its explanation without a write. The timeline shows commitments as context with no action, and the server decides `can_start` so a block whose time has passed never offers Start, even if the browser clock disagrees.
 
 ## Database
 

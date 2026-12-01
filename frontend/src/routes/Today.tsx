@@ -1,52 +1,350 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { fetchPlan, generatePlan } from '../api/plan'
+import type { PlanBlock, PlanData } from '../api/plan'
 import { pillButtonClasses } from '../components/buttonStyles'
 import { Card, CardTitle } from '../components/Card'
-import { AlertTriangleIcon } from '../components/icons'
+import { AlertTriangleIcon, CheckIcon, ChevronRightIcon } from '../components/icons'
 import { useOnboarding } from '../onboarding/context'
 import { RulesSummary } from '../onboarding/RulesSummary'
+import { formatTime } from '../onboarding/time'
 
+const GENERATION_FAILED = 'We could not build your plan just now. Please try again.'
+
+const INTENSITY_LABEL: Record<string, string> = {
+  low: 'Light',
+  moderate: 'Gentle',
+  vigorous: 'Energetic',
+}
+
+function sessionLabel(count: number): string {
+  return count === 1 ? '1 short session today' : `${count} short sessions today`
+}
+
+function statusLabel(block: PlanBlock): string | null {
+  if (block.status === 'done') return 'Done'
+  if (block.status === 'skipped') return 'Skipped'
+  return null
+}
+
+/**
+ * Home: the persisted plan, or an honest state explaining why there is none.
+ *
+ * A plan is built on mount only when the server says one has never been built.
+ * Everything else — no check-in, no clearance, a stop, no free time — is a
+ * state with its own copy, and none of them call a provider.
+ */
 export function Today() {
   const { data } = useOnboarding()
-  const blocked = data?.planning.blocked_reason === 'doctor_clearance'
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [plan, setPlan] = useState<PlanData | null>(null)
+  const [generating, setGenerating] = useState(false)
+  const [generateError, setGenerateError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const autoStarted = useRef(false)
+
+  useEffect(() => {
+    let live = true
+
+    fetchPlan()
+      .then((next) => {
+        if (!live) return
+        setPlan(next)
+        setStatus('ready')
+      })
+      .catch(() => {
+        if (live) setStatus('error')
+      })
+
+    return () => {
+      live = false
+    }
+  }, [reloadKey])
+
+  const buildPlan = useCallback(async () => {
+    setGenerating(true)
+    setGenerateError(null)
+    try {
+      setPlan(await generatePlan())
+    } catch {
+      setGenerateError(GENERATION_FAILED)
+    } finally {
+      setGenerating(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (status !== 'ready' || !plan) return
+    if (plan.state !== 'empty' || plan.empty_reason !== 'not_generated') return
+    if (autoStarted.current) return
+
+    autoStarted.current = true
+    void buildPlan()
+  }, [status, plan, buildPlan])
+
+  const retryLoad = () => {
+    autoStarted.current = false
+    setStatus('loading')
+    setReloadKey((value) => value + 1)
+  }
+
+  const blocked = plan?.state === 'blocked' || data?.planning.blocked_reason === 'doctor_clearance'
 
   return (
     <div className="flex flex-col gap-4 py-3">
       <p className="text-label-md text-accent-strong">Today</p>
       <h1 className="text-display-mobile">Your day, at your pace</h1>
 
-      {blocked ? (
-        <Card tone="apricot">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 shrink-0 text-warning-ink">
-              <AlertTriangleIcon width={22} height={22} aria-hidden="true" />
-            </span>
-            <div className="flex flex-col gap-1">
-              <CardTitle>We need your doctor&apos;s clearance first</CardTitle>
-              <p className="text-body-md text-muted">{data?.planning.message}</p>
-            </div>
-          </div>
-          <Link
-            to="/onboarding/health"
-            className={pillButtonClasses({
-              variant: 'secondary',
-              fullWidth: true,
-              className: 'mt-3',
-            })}
-          >
-            Update your health answers
-          </Link>
-        </Card>
-      ) : (
-        <p className="text-body-md text-muted">
-          Your daily plan will appear here after your morning check-in.
+      {status === 'loading' ? (
+        <p className="py-4 text-body-md text-muted" role="status">
+          Checking today&apos;s plan…
         </p>
-      )}
+      ) : null}
+
+      {status === 'error' ? (
+        <Card tone="apricot">
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-body-md text-muted" role="alert">
+              We could not load today&apos;s plan. Check your connection and try again.
+            </p>
+            <button type="button" onClick={retryLoad} className={pillButtonClasses()}>
+              Try again
+            </button>
+          </div>
+        </Card>
+      ) : null}
+
+      {status === 'ready' && plan ? (
+        <>
+          {blocked ? (
+            <Card tone="apricot">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 shrink-0 text-warning-ink">
+                  <AlertTriangleIcon width={22} height={22} aria-hidden="true" />
+                </span>
+                <div className="flex flex-col gap-1">
+                  <CardTitle>We need your doctor&apos;s clearance first</CardTitle>
+                  <p className="text-body-md text-muted">
+                    {plan.message ?? data?.planning.message}
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/onboarding/health"
+                className={pillButtonClasses({
+                  variant: 'secondary',
+                  fullWidth: true,
+                  className: 'mt-3',
+                })}
+              >
+                Update your health answers
+              </Link>
+            </Card>
+          ) : null}
+
+          {plan.state === 'no_checkin' ? (
+            <Card tone="lavender-soft">
+              <CardTitle>Start with a morning check-in</CardTitle>
+              <p className="text-body-md text-muted">{plan.message}</p>
+              <Link
+                to="/checkin"
+                className={pillButtonClasses({
+                  variant: 'secondary',
+                  fullWidth: true,
+                  className: 'mt-3',
+                })}
+              >
+                Morning check-in
+              </Link>
+            </Card>
+          ) : null}
+
+          {plan.state === 'stopped' ? (
+            <Card tone="blush">
+              <CardTitle>Rest is the plan today</CardTitle>
+              <p className="text-body-md text-muted">{plan.message}</p>
+            </Card>
+          ) : null}
+
+          {plan.state === 'empty' ? (
+            <>
+              {plan.empty_reason === 'not_generated' ? (
+                generating ? (
+                  <Card tone="lavender">
+                    <p className="text-label-md text-accent-strong" role="status">
+                      Building your plan…
+                    </p>
+                    <p className="text-body-md text-muted">
+                      Shaping a few gentle sessions around your free time.
+                    </p>
+                  </Card>
+                ) : generateError ? (
+                  <Card tone="apricot">
+                    <div className="flex flex-col items-start gap-3">
+                      <p className="text-body-md text-muted" role="alert">
+                        {generateError}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void buildPlan()}
+                        className={pillButtonClasses()}
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  </Card>
+                ) : (
+                  <Card tone="lavender-soft">
+                    <CardTitle>Your plan is ready to build</CardTitle>
+                    <p className="text-body-md text-muted">{plan.message}</p>
+                    <button
+                      type="button"
+                      onClick={() => void buildPlan()}
+                      className={pillButtonClasses({
+                        variant: 'secondary',
+                        fullWidth: true,
+                        className: 'mt-3',
+                      })}
+                    >
+                      Build today&apos;s plan
+                    </button>
+                  </Card>
+                )
+              ) : (
+                <Card tone="apricot">
+                  <CardTitle>No free time for a session</CardTitle>
+                  <p className="text-body-md text-muted">{plan.message}</p>
+                  <Link
+                    to="/checkin"
+                    className={pillButtonClasses({
+                      variant: 'secondary',
+                      fullWidth: true,
+                      className: 'mt-3',
+                    })}
+                  >
+                    Adjust today&apos;s commitments
+                  </Link>
+                </Card>
+              )}
+            </>
+          ) : null}
+
+          {plan.state === 'ready' ? (
+            <>
+              <Card tone="lavender">
+                <p className="text-label-md text-accent-strong">Today&apos;s focus</p>
+                <CardTitle>
+                  {sessionLabel(plan.summary.block_count)} • {plan.summary.total_minutes} min total
+                </CardTitle>
+                {plan.summary.completed_count > 0 ? (
+                  <p className="inline-flex items-center gap-2 text-body-sm text-muted">
+                    <CheckIcon width={16} height={16} aria-hidden="true" />
+                    {plan.summary.completed_count} done, {plan.summary.remaining_count} to go
+                  </p>
+                ) : (
+                  <p className="text-body-sm text-muted">
+                    Small, gentle blocks you can fit around the rest of the day.
+                  </p>
+                )}
+              </Card>
+
+              {plan.fallback ? (
+                <Card tone="sky">
+                  <div className="flex items-start gap-3">
+                    <span className="mt-0.5 shrink-0 text-accent-strong">
+                      <AlertTriangleIcon width={20} height={20} aria-hidden="true" />
+                    </span>
+                    <div className="flex flex-col gap-1">
+                      <CardTitle>A simpler plan today</CardTitle>
+                      <p className="text-body-md text-muted">{plan.fallback.message}</p>
+                    </div>
+                  </div>
+                </Card>
+              ) : null}
+
+              {plan.stale ? (
+                <Card tone="apricot">
+                  <p className="text-body-md text-muted" role="status">
+                    {plan.message}
+                  </p>
+                  {plan.can_generate ? (
+                    <button
+                      type="button"
+                      onClick={() => void buildPlan()}
+                      disabled={generating}
+                      className={pillButtonClasses({
+                        variant: 'secondary',
+                        fullWidth: true,
+                        className: 'mt-3',
+                      })}
+                    >
+                      {generating ? 'Building a fresh plan…' : 'Build a fresh plan'}
+                    </button>
+                  ) : null}
+                </Card>
+              ) : null}
+
+              <section className="flex flex-col gap-3" aria-labelledby="plan-heading">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 id="plan-heading" className="text-headline-sm">
+                    Your plan
+                  </h2>
+                  <Link
+                    to="/plan"
+                    className="inline-flex items-center gap-1 text-label-md text-accent-strong"
+                  >
+                    Full timeline
+                    <ChevronRightIcon width={16} height={16} aria-hidden="true" />
+                  </Link>
+                </div>
+
+                <ul className="flex flex-col gap-2">
+                  {plan.blocks.map((block) => {
+                    const done = statusLabel(block)
+                    return (
+                      <li
+                        key={block.id}
+                        className="flex items-start gap-3 rounded-lg bg-surface p-4 shadow-card"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="mt-0.5 h-10 w-1.5 shrink-0 rounded-pill bg-ink"
+                        />
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <p className="text-label-sm uppercase tracking-wide text-muted">
+                            {INTENSITY_LABEL[block.intensity] ?? block.intensity} •{' '}
+                            {block.duration_minutes} min
+                          </p>
+                          <p className="text-label-lg text-ink">{block.title}</p>
+                          <p className="text-body-sm text-muted">
+                            {formatTime(block.start_minute)} – {formatTime(block.end_minute)}
+                          </p>
+                          {block.linked_interest ? (
+                            <p className="text-body-sm text-accent-strong">
+                              Paired with: {block.linked_interest}
+                            </p>
+                          ) : null}
+                        </div>
+                        {done ? (
+                          <span className="shrink-0 rounded-pill bg-lavender-soft px-3 py-1 text-label-sm text-accent-strong">
+                            {done}
+                          </span>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            </>
+          ) : null}
+        </>
+      ) : null}
 
       {data ? <RulesSummary rules={data.rules} /> : null}
 
       <Link to="/checkin" className={pillButtonClasses({ fullWidth: true })}>
-        Morning check-in
+        {plan?.state === 'ready' ? "Update today's check-in" : 'Morning check-in'}
       </Link>
     </div>
   )

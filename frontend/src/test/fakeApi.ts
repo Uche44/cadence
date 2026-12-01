@@ -11,6 +11,14 @@ import type {
   SymptomOption,
 } from '../api/checkin'
 import type { OnboardingData, OnboardingOption, OnboardingRules } from '../api/onboarding'
+import type {
+  PlanBlock,
+  PlanCommitment,
+  PlanData,
+  PlanEmptyReason,
+  PlanFallback,
+  PlanSummary,
+} from '../api/plan'
 import type { StopState, SymptomNote } from '../api/stop'
 
 export const TEST_USER: AuthUser = {
@@ -259,12 +267,20 @@ interface FakeApiOptions {
   me?: AuthUser | null
   /** The onboarding state to serve. Defaults to complete once signed in. */
   onboarding?: OnboardingData
+  /** Seed a saved morning check-in. Omit to start the day unchecked. */
+  checkin?: Partial<CheckinData>
   /** Start the fake day already stopped or rested. */
   stop?: {
     stoppedAt?: string | null
     restedAt?: string | null
     notes?: SymptomNote[]
   }
+  /** The plan the first GET should serve. Omit to derive it from the check-in. */
+  plan?: Partial<PlanData>
+  /** The plan a POST should serve. Omit to generate one from the free windows. */
+  generatedPlan?: Partial<PlanData>
+  /** Replace the POST response entirely, for failure-state tests. */
+  onGenerate?: () => Response | Promise<Response>
   onLogin?: () => Response
   onSignup?: () => Response
 }
@@ -421,7 +437,11 @@ function freeWindows(
 export function installFakeApi({
   me = null,
   onboarding,
+  checkin: checkinSeed,
   stop: stopSeed,
+  plan: planSeed,
+  generatedPlan,
+  onGenerate,
   onLogin,
   onSignup,
 }: FakeApiOptions = {}) {
@@ -430,6 +450,7 @@ export function installFakeApi({
   let checkin: CheckinData | null = null
   let commitmentCounter = 0
   let noteCounter = 0
+  let planGenerated = false
   let stop = {
     stoppedAt: stopSeed?.stoppedAt ?? null,
     restedAt: stopSeed?.restedAt ?? null,
@@ -444,7 +465,7 @@ export function installFakeApi({
   const checkinState = (): CheckinData => {
     if (checkin) return { ...checkin, planning: current().planning }
     const onboardingState = current()
-    return {
+    const base: CheckinData = {
       date: '2026-11-28',
       exists: false,
       energy: null,
@@ -463,6 +484,178 @@ export function installFakeApi({
       options: { symptoms: SYMPTOM_OPTIONS },
       planning: onboardingState.planning,
     }
+    if (checkinSeed) {
+      return { ...base, ...checkinSeed, planning: onboardingState.planning }
+    }
+    return base
+  }
+
+  const planBlock = (overrides: Partial<PlanBlock>): PlanBlock => {
+    const start = overrides.start_minute ?? 480
+    const end = overrides.end_minute ?? start + 10
+    const status = overrides.status ?? 'planned'
+    return {
+      id: overrides.id ?? `block-${start}-${end}`,
+      position: overrides.position ?? 0,
+      title: overrides.title ?? 'Gentle walk',
+      intensity: overrides.intensity ?? 'low',
+      start_minute: start,
+      end_minute: end,
+      duration_minutes: overrides.duration_minutes ?? end - start,
+      tags: overrides.tags ?? ['walking'],
+      linked_interest: overrides.linked_interest ?? 'Walking in nature',
+      status,
+      can_start: overrides.can_start ?? status === 'planned',
+    }
+  }
+
+  const defaultBlocks = (): PlanBlock[] => {
+    const base = checkinState()
+    const window =
+      base.windows.find((item) => item.duration_minutes >= 10) ??
+      base.windows.find((item) => item.duration_minutes >= 5)
+    if (!window) return []
+    const end = Math.min(window.start_minute + 10, window.end_minute)
+    return [
+      planBlock({
+        id: 'block-1',
+        position: 0,
+        start_minute: window.start_minute,
+        end_minute: end,
+      }),
+    ]
+  }
+
+  const defaultEmptyReason = (): PlanEmptyReason => {
+    const base = checkinState()
+    if (!base.exists) return 'not_generated'
+    if (base.windows.length === 0) return 'no_free_windows'
+    return 'not_generated'
+  }
+
+  const defaultMessage = (
+    state: PlanData['state'],
+    reason: PlanEmptyReason | null,
+  ): string | null => {
+    if (state === 'blocked') return current().planning.message
+    if (state === 'no_checkin') {
+      return 'Start with a morning check-in so we know your energy and the time you have today.'
+    }
+    if (state === 'stopped') return 'Today is closed for movement. Rest is the plan.'
+    if (state === 'empty') {
+      if (reason === 'no_free_windows') {
+        return 'There is no free window left today for a safe session.'
+      }
+      if (reason === 'windows_too_short') {
+        return "Today's free windows are shorter than the minimum safe session."
+      }
+      return "Your plan has not been built yet. We can build it from today's free time."
+    }
+    return null
+  }
+
+  const summaryFor = (fields: {
+    state: PlanData['state']
+    blocks: PlanBlock[]
+    fallback: PlanFallback | null
+    stale: boolean
+    generated_at: string | null
+  }): PlanSummary => ({
+    state: fields.state,
+    block_count: fields.blocks.length,
+    total_minutes: fields.blocks.reduce((sum, block) => sum + block.duration_minutes, 0),
+    completed_count: fields.blocks.filter((block) => block.status === 'done').length,
+    remaining_count: fields.blocks.filter((block) => block.status === 'planned').length,
+    fallback: fields.fallback,
+    stale: fields.stale,
+    generated_at: fields.generated_at,
+  })
+
+  const withPlanDefaults = (partial: Partial<PlanData>): PlanData => {
+    const base = checkinState()
+    const state = partial.state ?? 'ready'
+    const emptyReason = partial.empty_reason ?? (state === 'empty' ? defaultEmptyReason() : null)
+    const blocks = partial.blocks ?? (state === 'ready' ? defaultBlocks() : [])
+    const commitments: PlanCommitment[] =
+      partial.commitments ??
+      base.commitments.map((commitment) => ({
+        id: commitment.id,
+        label: commitment.label,
+        start_minute: commitment.start_minute,
+        end_minute: commitment.end_minute,
+      }))
+    const fallback = partial.fallback ?? null
+    const stale = partial.stale ?? false
+    const generatedAt = partial.generated_at ?? (state === 'ready' ? '2026-11-28T08:00:00Z' : null)
+
+    return {
+      date: partial.date ?? base.date,
+      state,
+      message: partial.message ?? defaultMessage(state, emptyReason),
+      empty_reason: emptyReason,
+      summary: summaryFor({
+        state,
+        blocks,
+        fallback,
+        stale,
+        generated_at: generatedAt,
+      }),
+      blocks,
+      commitments,
+      windows: partial.windows ?? base.windows,
+      fallback,
+      stale,
+      generated_at: generatedAt,
+      now_minute: partial.now_minute ?? 12 * 60,
+      can_generate:
+        partial.can_generate ??
+        ((state === 'empty' && emptyReason === 'not_generated') || (state === 'ready' && stale)),
+    }
+  }
+
+  const derivedPlan = (): PlanData => {
+    const base = checkinState()
+    if (stop.stoppedAt !== null && stop.restedAt === null) {
+      return withPlanDefaults({ state: 'stopped' })
+    }
+    if (!current().planning.ready) {
+      return withPlanDefaults({ state: 'blocked' })
+    }
+    if (!base.exists) {
+      return withPlanDefaults({ state: 'no_checkin' })
+    }
+    if (base.windows.length === 0) {
+      return withPlanDefaults({ state: 'empty', empty_reason: 'no_free_windows' })
+    }
+    return withPlanDefaults({ state: 'empty', empty_reason: 'not_generated' })
+  }
+
+  const generatedPlanData = (): PlanData => {
+    if (generatedPlan) return withPlanDefaults(generatedPlan)
+    const base = checkinState()
+    if (stop.stoppedAt !== null && stop.restedAt === null) {
+      return withPlanDefaults({ state: 'stopped' })
+    }
+    if (!current().planning.ready) {
+      return withPlanDefaults({ state: 'blocked' })
+    }
+    if (!base.exists) {
+      return withPlanDefaults({ state: 'no_checkin' })
+    }
+    if (base.windows.length === 0) {
+      return withPlanDefaults({ state: 'empty', empty_reason: 'no_free_windows' })
+    }
+    const blocks = defaultBlocks()
+    if (blocks.length === 0) {
+      return withPlanDefaults({ state: 'empty', empty_reason: 'windows_too_short' })
+    }
+    return withPlanDefaults({ state: 'ready', blocks })
+  }
+
+  const planState = (): PlanData => {
+    if (planSeed && !planGenerated) return withPlanDefaults(planSeed)
+    if (planGenerated) return withPlanDefaults(generatedPlan ?? {})
+    return derivedPlan()
   }
 
   const emergencyContact = (): StopState['emergency_contact'] => {
@@ -615,6 +808,7 @@ export function installFakeApi({
         planning: home.planning,
         rules: home.rules,
         stale_plans: 0,
+        plan: planState().summary,
       })
     }
 
@@ -672,6 +866,18 @@ export function installFakeApi({
       }
       recordStop(checkin?.symptoms ?? [])
       return json(stopState())
+    }
+
+    if (url.includes('/api/plan') && method === 'GET') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      return json(planState())
+    }
+
+    if (url.includes('/api/plan') && method === 'POST') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      if (onGenerate) return onGenerate()
+      planGenerated = true
+      return json(generatedPlanData())
     }
 
     if (url.includes('/api/checkin/preview') && method === 'POST') {

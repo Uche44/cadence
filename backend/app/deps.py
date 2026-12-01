@@ -8,6 +8,7 @@ from fastapi import Request
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
+from app.llm import PlanService
 from app.safety.registry import PackRegistry
 
 
@@ -31,6 +32,16 @@ def app_session_factory(request: Request) -> sessionmaker[Session]:
     """Return the session factory bound to this app's engine."""
     factory: sessionmaker[Session] = request.app.state.session_factory
     return factory
+
+
+def app_plan_service(request: Request) -> PlanService:
+    """Return this app's planning service.
+
+    Tests replace ``app.state.plan_service`` with a fake after creating the app,
+    which is why the state is the lookup and not a module-level singleton.
+    """
+    service: PlanService = request.app.state.plan_service
+    return service
 
 
 def app_now(request: Request) -> datetime:

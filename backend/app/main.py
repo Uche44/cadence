@@ -20,10 +20,12 @@ from app.api.checkin import router as checkin_router
 from app.api.health import router as health_router
 from app.api.home import router as home_router
 from app.api.onboarding import router as onboarding_router
+from app.api.plan import router as plan_router
 from app.api.profile import router as profile_router
 from app.api.stop import router as stop_router
 from app.config import Settings, get_settings
 from app.db import create_engine_for, create_session_factory
+from app.plan import build_plan_service
 from app.safety.registry import PackRegistry
 
 logger = logging.getLogger("cadence")
@@ -55,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.safety_registry = PackRegistry.from_directory(resolved.safety_packs_dir)
     application.state.engine = create_engine_for(resolved.database_url)
     application.state.session_factory = create_session_factory(application.state.engine)
+    application.state.plan_service = build_plan_service(resolved)
 
     # Order matters: real routes, then the API 404 responder, then the shell.
     application.include_router(health_router, prefix=API_PREFIX)
@@ -63,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(profile_router, prefix=API_PREFIX)
     application.include_router(home_router, prefix=API_PREFIX)
     application.include_router(checkin_router, prefix=API_PREFIX)
+    application.include_router(plan_router, prefix=API_PREFIX)
     application.include_router(stop_router, prefix=API_PREFIX)
     _register_api_fallback(application)
     _register_frontend(application, resolved)
