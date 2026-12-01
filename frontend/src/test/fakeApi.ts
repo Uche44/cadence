@@ -451,6 +451,8 @@ export function installFakeApi({
   let commitmentCounter = 0
   let noteCounter = 0
   let planGenerated = false
+  let wrapupLocked = false
+  let wrapupFelt: string | null = null
   let stop = {
     stoppedAt: stopSeed?.stoppedAt ?? null,
     restedAt: stopSeed?.restedAt ?? null,
@@ -610,6 +612,7 @@ export function installFakeApi({
       can_generate:
         partial.can_generate ??
         ((state === 'empty' && emptyReason === 'not_generated') || (state === 'ready' && stale)),
+      locked: partial.locked ?? wrapupLocked,
     }
   }
 
@@ -656,6 +659,37 @@ export function installFakeApi({
     if (planSeed && !planGenerated) return withPlanDefaults(planSeed)
     if (planGenerated) return withPlanDefaults(generatedPlan ?? {})
     return derivedPlan()
+  }
+
+  const wrapupState = () => {
+    const plan = planState()
+    const blocks = plan.blocks.map((block) => ({
+      id: block.id,
+      title: block.title,
+      status: block.status,
+      reason: null as string | null,
+    }))
+    const done = blocks.filter((block) => block.status === 'done').length
+    const skipped = blocks.filter((block) => block.status === 'skipped').length
+    const planned = blocks.filter((block) => block.status === 'planned').length
+    const total = blocks.length
+    return {
+      date: plan.date,
+      locked: wrapupLocked,
+      felt_rating: wrapupFelt,
+      blocks,
+      done_count: done,
+      skipped_count: skipped,
+      planned_count: planned,
+      total_count: total,
+      percent_complete: total === 0 ? 0 : Math.round((done * 100) / total),
+      skip_reasons: {
+        too_tired: 'Too tired',
+        no_time: 'No time left',
+        pain_or_discomfort: 'Pain or discomfort',
+        chose_rest: 'Chose to rest',
+      },
+    }
   }
 
   const emergencyContact = (): StopState['emergency_contact'] => {
@@ -881,6 +915,25 @@ export function installFakeApi({
         status: 'done',
         elapsed_seconds: Number(body.elapsed_seconds ?? 0),
       })
+    }
+
+    if (url.includes('/api/wrapup/reopen') && method === 'POST') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      wrapupLocked = false
+      return json(wrapupState())
+    }
+
+    if (url.includes('/api/wrapup') && method === 'POST') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      const body = init?.body ? JSON.parse(String(init.body)) : {}
+      wrapupLocked = true
+      wrapupFelt = body.felt_rating ?? null
+      return json(wrapupState())
+    }
+
+    if (url.includes('/api/wrapup') && method === 'GET') {
+      if (!signedIn) return json({ detail: 'Sign in to continue.' }, 401)
+      return json(wrapupState())
     }
 
     if (url.includes('/api/plan') && method === 'GET') {

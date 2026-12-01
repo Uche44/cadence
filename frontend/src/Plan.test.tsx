@@ -65,6 +65,7 @@ function planData(overrides: Partial<PlanData> = {}): PlanData {
     now_minute: 12 * 60,
     can_generate: false,
     ...overrides,
+    locked: overrides.locked ?? false,
     summary: overrides.summary ?? {
       state,
       block_count: blocks.length,

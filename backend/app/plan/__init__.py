@@ -6,6 +6,7 @@ knows about FastAPI; the HTTP shape lives in ``app.api.plan``.
 
 from app.plan.runtime import UnavailableProvider, build_plan_service
 from app.plan.service import (
+    COMPLETE_MESSAGE,
     EMPTY_MESSAGES,
     FALLBACK_MESSAGES,
     MAX_GENERATION_ATTEMPTS,
@@ -13,14 +14,17 @@ from app.plan.service import (
     STOPPED_MESSAGE,
     EmptyReason,
     FallbackReason,
+    PlanError,
     PlanState,
     PlanView,
+    ReplanReason,
     generate_plan,
     local_minute,
     read_plan,
 )
 
 __all__ = [
+    "COMPLETE_MESSAGE",
     "EMPTY_MESSAGES",
     "FALLBACK_MESSAGES",
     "MAX_GENERATION_ATTEMPTS",
@@ -28,8 +32,10 @@ __all__ = [
     "STOPPED_MESSAGE",
     "EmptyReason",
     "FallbackReason",
+    "PlanError",
     "PlanState",
     "PlanView",
+    "ReplanReason",
     "UnavailableProvider",
     "build_plan_service",
     "generate_plan",

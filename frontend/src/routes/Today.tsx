@@ -230,7 +230,24 @@ export function Today() {
             </>
           ) : null}
 
-          {plan.state === 'ready' ? (
+          {plan.state === 'complete' ? (
+            <Card tone="mint">
+              <CardTitle>Day complete</CardTitle>
+              <p className="text-body-md text-muted">{plan.message}</p>
+              <Link
+                to="/wrapup"
+                className={pillButtonClasses({
+                  variant: 'secondary',
+                  fullWidth: true,
+                  className: 'mt-3',
+                })}
+              >
+                Evening wrap-up
+              </Link>
+            </Card>
+          ) : null}
+
+          {plan.state === 'ready' || plan.state === 'complete' ? (
             <>
               <Card tone="lavender">
                 <p className="text-label-md text-accent-strong">Today&apos;s focus</p>

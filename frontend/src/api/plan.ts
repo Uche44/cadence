@@ -3,9 +3,10 @@
 import { request } from './auth'
 import { localOffsetMinutes } from './checkin'
 
-export type PlanState = 'no_checkin' | 'blocked' | 'stopped' | 'empty' | 'ready'
+export type PlanState = 'no_checkin' | 'blocked' | 'stopped' | 'empty' | 'ready' | 'complete'
 export type PlanEmptyReason = 'not_generated' | 'no_free_windows' | 'windows_too_short'
 export type BlockStatus = 'planned' | 'done' | 'skipped'
+export type ReplanReason = 'energy_dropped' | 'five_minutes' | 'shift_ran_late'
 
 export interface PlanBlock {
   id: string
@@ -64,14 +65,19 @@ export interface PlanData {
   generated_at: string | null
   now_minute: number
   can_generate: boolean
+  locked: boolean
 }
 
 export async function fetchPlan(offset = localOffsetMinutes()): Promise<PlanData> {
   return request<PlanData>(`/api/plan?utc_offset_minutes=${offset}`)
 }
 
-export async function generatePlan(offset = localOffsetMinutes()): Promise<PlanData> {
+export async function generatePlan(
+  offset = localOffsetMinutes(),
+  reason?: ReplanReason,
+): Promise<PlanData> {
   return request<PlanData>(`/api/plan?utc_offset_minutes=${offset}`, {
     method: 'POST',
+    body: reason ? JSON.stringify({ reason }) : undefined,
   })
 }

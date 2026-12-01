@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { fetchPlan, generatePlan } from '../api/plan'
-import type { PlanBlock, PlanCommitment, PlanData } from '../api/plan'
+import type { PlanBlock, PlanCommitment, PlanData, ReplanReason } from '../api/plan'
 import { pillButtonClasses } from '../components/buttonStyles'
 import { Card, CardTitle } from '../components/Card'
 import { AlertTriangleIcon, ClockIcon, PlayIcon } from '../components/icons'
@@ -98,6 +98,18 @@ export function Plan() {
     setGenerateError(null)
     try {
       setPlan(await generatePlan())
+    } catch {
+      setGenerateError(GENERATION_FAILED)
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const replan = async (reason: ReplanReason) => {
+    setGenerating(true)
+    setGenerateError(null)
+    try {
+      setPlan(await generatePlan(undefined, reason))
     } catch {
       setGenerateError(GENERATION_FAILED)
     } finally {
@@ -277,7 +289,95 @@ export function Plan() {
             </Card>
           ) : null}
 
-          {plan.state === 'ready' ? (
+          {plan.state === 'complete' ? (
+            <Card tone="mint">
+              <CardTitle>Day complete</CardTitle>
+              <p className="text-body-md text-muted">{plan.message}</p>
+              <Link
+                to="/wrapup"
+                className={pillButtonClasses({
+                  variant: 'secondary',
+                  fullWidth: true,
+                  className: 'mt-3',
+                })}
+              >
+                Open the evening wrap-up
+              </Link>
+            </Card>
+          ) : null}
+
+          {plan.state === 'ready' && plan.locked ? (
+            <Card tone="mint">
+              <CardTitle>Today is wrapped up</CardTitle>
+              <p className="text-body-md text-muted">
+                The day is locked. Reopen it from the wrap-up if something changed.
+              </p>
+              <Link
+                to="/wrapup"
+                className={pillButtonClasses({
+                  variant: 'secondary',
+                  fullWidth: true,
+                  className: 'mt-3',
+                })}
+              >
+                Open the evening wrap-up
+              </Link>
+            </Card>
+          ) : null}
+
+          {plan.state === 'ready' && !plan.locked ? (
+            <Card tone="lavender-soft">
+              <CardTitle>Re-plan the rest of today</CardTitle>
+              <p className="text-body-md text-muted">
+                Only unfinished sessions change. Completed sessions stay exactly as they are.
+              </p>
+              <div className="mt-3 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => void replan('energy_dropped')}
+                  disabled={generating}
+                  className={pillButtonClasses({ variant: 'secondary', fullWidth: true })}
+                >
+                  Energy dropped
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void replan('five_minutes')}
+                  disabled={generating}
+                  className={pillButtonClasses({ variant: 'secondary', fullWidth: true })}
+                >
+                  Only 5 minutes left
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void replan('shift_ran_late')}
+                  disabled={generating}
+                  className={pillButtonClasses({ variant: 'secondary', fullWidth: true })}
+                >
+                  Shift ran late
+                </button>
+                <Link
+                  to="/checkin"
+                  className={pillButtonClasses({ variant: 'ghost', fullWidth: true })}
+                >
+                  Update today&apos;s commitments
+                </Link>
+                <Link
+                  to="/wrapup"
+                  className={pillButtonClasses({ variant: 'ghost', fullWidth: true })}
+                >
+                  Evening wrap-up
+                </Link>
+              </div>
+              {generateError ? (
+                <p className="mt-2 text-body-sm text-danger-ink" role="alert">
+                  {generateError}
+                </p>
+              ) : null}
+            </Card>
+          ) : null}
+
+          {plan.state === 'ready' || plan.state === 'complete' ? (
             <ol className="flex flex-col gap-3">
               {timelineFor(plan).map((item) =>
                 item.kind === 'commitment' ? (

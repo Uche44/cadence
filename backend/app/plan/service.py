@@ -39,7 +39,7 @@ from app.safety.fallback import (
     NO_WINDOW_REASON,
     build_fallback_plan,
 )
-from app.safety.models import EffectiveRules
+from app.safety.models import EffectiveRules, Intensity
 from app.safety.registry import PackRegistry
 from app.safety.validation import (
     PlanBlock as CandidateBlock,
@@ -51,7 +51,7 @@ from app.safety.validation import (
 )
 from app.scheduling.free_windows import Commitment as ScheduledCommitment
 from app.scheduling.free_windows import TimeWindow, compute_free_windows
-from app.timeutil import to_time
+from app.timeutil import to_minutes, to_time
 
 
 class PlanState(StrEnum):
@@ -62,6 +62,24 @@ class PlanState(StrEnum):
     STOPPED = "stopped"
     EMPTY = "empty"
     READY = "ready"
+    COMPLETE = "complete"
+
+
+class ReplanReason(StrEnum):
+    """Why the day is being planned again. Only the future changes."""
+
+    ENERGY_DROPPED = "energy_dropped"
+    FIVE_MINUTES = "five_minutes"
+    SHIFT_RAN_LATE = "shift_ran_late"
+
+
+class PlanError(Exception):
+    """A request that cannot be applied to today's plan."""
+
+    def __init__(self, message: str, status_code: int = 409) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
 
 
 class EmptyReason(StrEnum):
@@ -90,6 +108,7 @@ NO_CHECKIN_MESSAGE = (
 )
 STOPPED_MESSAGE = "Today is closed for movement. Rest is the plan."
 STALE_MESSAGE = "Your limits changed since this plan was built. Build a fresh plan to match them."
+COMPLETE_MESSAGE = "You finished today's plan. Rest is part of the plan too."
 
 EMPTY_MESSAGES: dict[EmptyReason, str] = {
     EmptyReason.NOT_GENERATED: (
@@ -185,6 +204,14 @@ class PlanView:
     def can_start(self, block: PlanBlock) -> bool:
         """A past or finished block never offers a start action."""
         return block.status is BlockStatus.PLANNED and block.end_minute > self.now_minute
+
+    @property
+    def locked(self) -> bool:
+        """True once the day is wrapped up and not explicitly reopened."""
+        if self.checkin is None or self.checkin.wrapped_at is None:
+            return False
+        reopened = self.checkin.reopened_at
+        return reopened is None or reopened < self.checkin.wrapped_at
 
 
 # --------------------------------------------------------------- public entry
@@ -300,6 +327,21 @@ def read_plan(
             stale=plan.stale,
         )
 
+    if not any(block.status is BlockStatus.PLANNED for block in blocks):
+        return _view(
+            day=day,
+            state=PlanState.COMPLETE,
+            checkin=checkin,
+            plan=plan,
+            commitments=tuple(checkin.commitments),
+            windows=windows,
+            blocks=blocks,
+            fallback_reason=_fallback_reason(plan),
+            message=COMPLETE_MESSAGE,
+            now_minute=minute,
+            stale=plan.stale,
+        )
+
     return _view(
         day=day,
         state=PlanState.READY,
@@ -322,11 +364,13 @@ def generate_plan(
     service: PlanService,
     now: datetime,
     utc_offset_minutes: int = 0,
+    replan: ReplanReason | None = None,
 ) -> PlanView:
     """Run the gates, then the generation pipeline, and persist the result.
 
     The session is committed here so the caller never sees a plan that differs
-    from what a later read would return.
+    from what a later read would return. A re-plan changes only the future:
+    completed blocks stay, and windows that have already passed are not reused.
     """
     found = snapshot(session, user, registry)
     day = local_today(now, utc_offset_minutes)
@@ -342,6 +386,9 @@ def generate_plan(
         )
 
     plan = plan_for(session, checkin)
+
+    if replan is not None and is_locked(checkin):
+        raise PlanError("Today is wrapped up. Reopen it before re-planning.")
 
     if checkin.stopped_at is not None:
         return _view(
@@ -388,12 +435,16 @@ def generate_plan(
     completed_minutes = sum(block.end_minute - block.start_minute for block in completed)
 
     generation_windows = _windows_beside_completed(found, checkin, completed)
+    if replan is not None:
+        generation_windows = _future_only(generation_windows, minute)
+
+    remaining_rules = _rules_for_replan(found.rules, replan)
     remaining_rules = replace(
-        found.rules,
-        max_daily_minutes=max(0, found.rules.max_daily_minutes - completed_minutes),
+        remaining_rules,
+        max_daily_minutes=max(0, remaining_rules.max_daily_minutes - completed_minutes),
     )
 
-    if remaining_rules.max_daily_minutes < found.rules.min_block_minutes:
+    if remaining_rules.max_daily_minutes < remaining_rules.min_block_minutes:
         if completed:
             _persist_plan(
                 session,
@@ -642,6 +693,41 @@ def local_minute(now: datetime, utc_offset_minutes: int = 0) -> int:
     moment = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
     local = moment.astimezone(UTC) + timedelta(minutes=utc_offset_minutes)
     return local.hour * 60 + local.minute
+
+
+def is_locked(checkin: Checkin) -> bool:
+    if checkin.wrapped_at is None:
+        return False
+    reopened = checkin.reopened_at
+    return reopened is None or reopened < checkin.wrapped_at
+
+
+def _future_only(windows: tuple[TimeWindow, ...], now_minute: int) -> tuple[TimeWindow, ...]:
+    """Keep only the part of each window that is still ahead of the clock."""
+    result: list[TimeWindow] = []
+    for window in windows:
+        start = max(to_minutes(window.start), now_minute)
+        end = to_minutes(window.end)
+        if end - start < 5:
+            continue
+        result.append(TimeWindow(start=to_time(start), end=to_time(end)))
+    return tuple(result)
+
+
+def _rules_for_replan(rules: EffectiveRules, replan: ReplanReason | None) -> EffectiveRules:
+    if replan is ReplanReason.ENERGY_DROPPED:
+        order = (Intensity.LOW, Intensity.MODERATE, Intensity.VIGOROUS)
+        index = order.index(rules.max_intensity)
+        return replace(rules, max_intensity=order[max(0, index - 1)])
+    if replan is ReplanReason.FIVE_MINUTES:
+        block_cap = min(5, rules.max_block_minutes)
+        return replace(
+            rules,
+            max_daily_minutes=min(5, rules.max_daily_minutes),
+            max_block_minutes=block_cap,
+            min_block_minutes=min(rules.min_block_minutes, block_cap),
+        )
+    return rules
 
 
 def _completed_blocks(plan: Plan | None) -> tuple[PlanBlock, ...]:

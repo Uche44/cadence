@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -23,7 +23,15 @@ from app.db import PlanBlock, User
 from app.deps import app_now, app_plan_service, app_registry, app_session_factory
 from app.llm import PlanService
 from app.onboarding.dependencies import require_current_consent
-from app.plan import EmptyReason, PlanState, PlanView, generate_plan, read_plan
+from app.plan import (
+    EmptyReason,
+    PlanError,
+    PlanState,
+    PlanView,
+    ReplanReason,
+    generate_plan,
+    read_plan,
+)
 from app.safety.registry import PackRegistry
 from app.timeutil import to_minutes
 
@@ -94,6 +102,11 @@ class PlanOut(BaseModel):
     generated_at: datetime | None
     now_minute: int
     can_generate: bool
+    locked: bool
+
+
+class ReplanRequest(BaseModel):
+    reason: ReplanReason | None = None
 
 
 # ------------------------------------------------------------------- assembly
@@ -171,9 +184,13 @@ def plan_out(view: PlanView) -> PlanOut:
         generated_at=view.generated_at,
         now_minute=view.now_minute,
         can_generate=(
-            view.state is PlanState.EMPTY and view.empty_reason is EmptyReason.NOT_GENERATED
-        )
-        or (view.state is PlanState.READY and view.stale),
+            not view.locked
+            and (
+                (view.state is PlanState.EMPTY and view.empty_reason is EmptyReason.NOT_GENERATED)
+                or (view.state is PlanState.READY and view.stale)
+            )
+        ),
+        locked=view.locked,
     )
 
 
@@ -197,6 +214,7 @@ def read_today_plan(
 
 @router.post("", response_model=PlanOut)
 def build_today_plan(
+    payload: ReplanRequest | None = None,
     utc_offset_minutes: int = Query(0, ge=MIN_UTC_OFFSET, le=MAX_UTC_OFFSET),
     user: User = Depends(require_current_consent),
     factory: sessionmaker[Session] = Depends(app_session_factory),
@@ -206,6 +224,18 @@ def build_today_plan(
 ) -> PlanOut:
     session = factory()
     try:
-        return plan_out(generate_plan(session, user, registry, service, now, utc_offset_minutes))
+        return plan_out(
+            generate_plan(
+                session,
+                user,
+                registry,
+                service,
+                now,
+                utc_offset_minutes,
+                replan=payload.reason if payload else None,
+            )
+        )
+    except PlanError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
     finally:
         session.close()

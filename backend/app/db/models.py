@@ -196,6 +196,14 @@ class Checkin(Base):
     stopped_at: Mapped[datetime | None] = mapped_column(UtcTimestamp)
     rested_at: Mapped[datetime | None] = mapped_column(UtcTimestamp)
 
+    # The evening wrap-up closes the day. Reopening is an explicit, recorded
+    # action rather than an edit that quietly changes a locked record.
+    wrapped_at: Mapped[datetime | None] = mapped_column(UtcTimestamp)
+    reopened_at: Mapped[datetime | None] = mapped_column(UtcTimestamp)
+    felt_rating: Mapped[FeltRating | None] = mapped_column(
+        Enum(FeltRating, native_enum=False, create_constraint=True, length=20)
+    )
+
     created_at: Mapped[datetime] = mapped_column(UtcTimestamp, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcTimestamp, default=utcnow, onupdate=utcnow)
 

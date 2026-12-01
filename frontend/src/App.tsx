@@ -19,6 +19,7 @@ import { SignUp } from './routes/SignUp'
 import { StopScreen } from './routes/Stop'
 import { Today } from './routes/Today'
 import { Welcome } from './routes/Welcome'
+import { Wrapup } from './routes/Wrapup'
 import { ConsentStep } from './routes/onboarding/ConsentStep'
 import { HealthStep } from './routes/onboarding/HealthStep'
 import { InterestsStep } from './routes/onboarding/InterestsStep'
@@ -147,6 +148,18 @@ export function App() {
                     <RequireReady>
                       <RequireNotStopped>
                         <Session />
+                      </RequireNotStopped>
+                    </RequireReady>
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/wrapup"
+                element={
+                  <RequireAuth>
+                    <RequireReady>
+                      <RequireNotStopped>
+                        <Wrapup />
                       </RequireNotStopped>
                     </RequireReady>
                   </RequireAuth>

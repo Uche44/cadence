@@ -24,6 +24,7 @@ from app.api.plan import router as plan_router
 from app.api.profile import router as profile_router
 from app.api.session import router as session_router
 from app.api.stop import router as stop_router
+from app.api.wrapup import router as wrapup_router
 from app.config import Settings, get_settings
 from app.db import create_engine_for, create_session_factory
 from app.plan import build_plan_service
@@ -70,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(plan_router, prefix=API_PREFIX)
     application.include_router(session_router, prefix=API_PREFIX)
     application.include_router(stop_router, prefix=API_PREFIX)
+    application.include_router(wrapup_router, prefix=API_PREFIX)
     _register_api_fallback(application)
     _register_frontend(application, resolved)
     _register_error_handlers(application)

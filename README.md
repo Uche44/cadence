@@ -6,7 +6,7 @@ Tagline: *Exercise that keeps pace with your life.*
 
 ## Status
 
-**Milestone 13 of 15 implemented, pending review** — exercise session player.
+**Milestone 14 of 15 implemented, pending review** — re-plan and evening wrap-up.
 
 See [MILESTONES.md](MILESTONES.md) for the full plan and [overview.md](overview.md) for the product brief. Each milestone is gated on review.
 
@@ -33,6 +33,8 @@ M11 gives you: one provider boundary that speaks the OpenAI-compatible chat-comp
 M12 gives you: one generation pipeline from free windows and resolved rules to a persisted plan; gates that make zero provider calls when there is no check-in, no free time, no doctor clearance, or an active stop; strict validation of every candidate; one regeneration when the first answer breaks a cap or uses a blocked tag; and a deterministic fallback that says why it is simpler. Home derives its counts and total minutes from the stored blocks rather than from anything the model claims, while the timeline merges fixed commitments as non-actionable context, orders everything chronologically, and offers Start only for a block that is still ahead.
 
 M13 gives you: a session player with a wall-clock countdown that pauses, resumes, and survives a throttled tab without lying; a short warm-up, main movement, and cool-down derived from the block; step-by-step skipping; a safety route to the stop screen from every step; and a wake lock while running that degrades quietly when the browser refuses. Leaving early writes nothing, so a partial attempt stays planned, while reaching the end records the block as done with the actual elapsed time.
+
+M14 gives you: re-planning that changes only the future — completed blocks keep their identity, passed windows are never reused, and “energy dropped”, “only 5 minutes left”, and “shift ran late” each reshape the remaining plan without skipping the validator. The evening wrap-up counts what actually happened, asks for a reason when a session is skipped, records one felt rating, and locks the day. Reopening is explicit and recorded, and a re-plan cannot touch a locked day.
 
 ## Requirements
 
@@ -188,6 +190,12 @@ A generated candidate is validated by the same gate as any other plan. Invalid o
 Starting a session writes nothing. The player fetches today's plan, finds the block, and splits its duration into a warm-up, main movement, and cool-down. The countdown is a wall-clock deadline, not a tick counter, so a backgrounded or throttled tab cannot make it drift; pause stores the remaining time and resume starts a new deadline from it.
 
 Skipping a step advances without marking it complete. Reaching the end records the block as done with `elapsed_seconds`, the time actually spent rather than the planned duration. Skipping every step records the block as skipped. Leaving early performs no write, so the block stays planned and the day carries no false completion. The stop screen is one tap away from every step, and the wake lock is released on pause, exit, and completion.
+
+## Re-plan and wrap-up
+
+`POST /api/plan` accepts an optional reason: `energy_dropped`, `five_minutes`, or `shift_ran_late`. A re-plan keeps completed blocks by identity, rebuilds only unfinished ones, and clips every window to the current local minute, so the morning cannot reappear at noon. Energy dropped lowers the intensity cap one step; five minutes caps the remaining daily total and block length at five; shift ran late uses the commitments as they stand after the check-in was updated. Every path still goes through the same validator and fallback.
+
+The wrap-up reads its counts from block statuses, so “2 of 3” and 67% cannot disagree with the timeline. A planned block can be marked done or skipped; a skip needs one of the offered reasons and that reason is stored on the completion. One felt rating is recorded for the day, and wrapping up sets `wrapped_at`, which locks re-planning. Reopening sets `reopened_at` and is recorded rather than erased.
 
 ## Database
 
