@@ -7,7 +7,6 @@ import { pillButtonClasses } from '../components/buttonStyles'
 import { Card, CardTitle } from '../components/Card'
 import { AlertTriangleIcon, CheckIcon, ChevronRightIcon } from '../components/icons'
 import { useOnboarding } from '../onboarding/context'
-import { RulesSummary } from '../onboarding/RulesSummary'
 import { formatTime } from '../onboarding/time'
 
 const GENERATION_FAILED = 'We could not build your plan just now. Please try again.'
@@ -358,12 +357,14 @@ export function Today() {
         </>
       ) : null}
 
-      {data ? <RulesSummary rules={data.rules} /> : null}
-
-      {plan?.state !== 'no_checkin' ? (
-        <Link to="/checkin" className={pillButtonClasses({ fullWidth: true })}>
-          {plan?.state === 'ready' ? "Update today's check-in" : 'Morning check-in'}
-        </Link>
+      {plan && plan.state !== 'no_checkin' ? (
+        <p className="text-center text-body-sm text-muted">
+          {plan.state === 'complete'
+            ? "Today's check-in is saved. The day is wrapped up."
+            : plan.state === 'stopped'
+              ? "Today's check-in is saved. Rest is the plan."
+              : "Today's check-in is saved."}
+        </p>
       ) : null}
     </div>
   )

@@ -106,6 +106,6 @@ describe('morning check-in', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: /your day, at your pace/i }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /morning check-in/i })).toBeInTheDocument()
+    expect(await screen.findByText(/today's check-in is saved/i)).toBeInTheDocument()
   })
 })
