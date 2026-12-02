@@ -1,4 +1,4 @@
-"""Plan generation: gates, regeneration, fallback, and the timeline contract.
+"""Plan generation: gates, regeneration, strict rejection, and the timeline contract.
 
 The provider in every test is a fake. That is deliberate: the product promise is
 that correctness does not depend on the model behaving, so the suite should be
@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.db import (
     BlockStatus,
+    Checkin,
     Completion,
     CompletionOutcome,
     Plan,
@@ -23,7 +24,7 @@ from app.db import (
 )
 from app.llm import PlanService
 from app.llm.models import CompletionResponse
-from app.plan import EMPTY_MESSAGES, FALLBACK_MESSAGES
+from app.plan import AI_FAILURE_MESSAGES, EMPTY_MESSAGES, FALLBACK_MESSAGES
 from app.safety.models import Intensity
 
 PASSWORD = "correct horse battery"
@@ -138,6 +139,12 @@ def build(client: TestClient) -> dict:
     return response.json()
 
 
+def build_failure(client: TestClient) -> dict:
+    response = client.post("/api/plan", params={"utc_offset_minutes": 0})
+    assert response.status_code == 502, response.text
+    return response.json()
+
+
 def read(client: TestClient) -> dict:
     response = client.get("/api/plan", params={"utc_offset_minutes": 0})
     assert response.status_code == 200, response.text
@@ -188,10 +195,58 @@ def test_a_valid_plan_persists_and_every_block_sits_inside_a_free_window(
     assert len(stored_blocks(db_client)) == 1
 
 
+def test_a_legacy_fallback_plan_is_not_shown_and_is_replaced_by_ai(
+    db_client: TestClient,
+) -> None:
+    freeze(db_client)
+    onboard(db_client)
+    save_checkin(db_client)
+
+    with db_client.app.state.session_factory() as session:
+        checkin = session.execute(select(Checkin)).scalar_one()
+        plan = Plan(
+            checkin_id=checkin.id,
+            status=PlanStatus.PLANNED,
+            pack_ids=[],
+            rules_fingerprint="legacy",
+            fallback_reason="provider_error",
+            generated_at=FIXED_NOW,
+        )
+        session.add(plan)
+        session.flush()
+        session.add(
+            PlanBlock(
+                plan_id=plan.id,
+                position=0,
+                title="Gentle walk",
+                intensity=Intensity.LOW,
+                start_minute=480,
+                end_minute=490,
+                tags=["walking"],
+                linked_interest=None,
+                status=BlockStatus.PLANNED,
+            )
+        )
+        session.commit()
+
+    before = read(db_client)
+    assert before["state"] == "empty"
+    assert before["empty_reason"] == "not_generated"
+    assert before["blocks"] == []
+
+    provider = install_provider(db_client, [plan_json(VALID_BLOCK)])
+    after = build(db_client)
+
+    assert len(provider.calls) == 1
+    assert after["state"] == "ready"
+    assert after["fallback"] is None
+    assert after["blocks"][0]["title"] == "Gentle walk"
+
+
 # --------------------------------------------------------------- regeneration
 
 
-def test_an_intensity_violation_regenerates_once_then_uses_the_safe_fallback(
+def test_an_intensity_violation_regenerates_once_then_is_rejected(
     db_client: TestClient,
 ) -> None:
     freeze(db_client)
@@ -200,21 +255,14 @@ def test_an_intensity_violation_regenerates_once_then_uses_the_safe_fallback(
     too_hard = block(intensity="vigorous")
     provider = install_provider(db_client, [plan_json(too_hard), plan_json(too_hard)])
 
-    body = build(db_client)
+    body = build_failure(db_client)
 
     assert len(provider.calls) == 2
-    assert body["state"] == "ready"
-    assert body["fallback"]["reason"] == "intensity_above_cap"
-    assert "gentler" in body["fallback"]["message"].lower()
-    assert body["blocks"]
-    assert all(item["intensity"] == Intensity.LOW.value for item in body["blocks"])
-
-    persisted = stored_blocks(db_client)
-    assert persisted
-    assert all(item.intensity is Intensity.LOW for item in persisted)
+    assert "intensity limit" in body["detail"].lower()
+    assert stored_blocks(db_client) == []
 
 
-def test_a_blocked_tag_regenerates_once_then_uses_the_safe_fallback(
+def test_a_blocked_tag_regenerates_once_then_is_rejected(
     db_client: TestClient,
 ) -> None:
     freeze(db_client)
@@ -223,29 +271,27 @@ def test_a_blocked_tag_regenerates_once_then_uses_the_safe_fallback(
     blocked = block(tags=["high_impact"])
     provider = install_provider(db_client, [plan_json(blocked), plan_json(blocked)])
 
-    body = build(db_client)
+    body = build_failure(db_client)
 
     assert len(provider.calls) == 2
-    assert body["fallback"]["reason"] == "blocked_exercise_tag"
-    assert body["state"] == "ready"
-    assert stored_blocks(db_client)
+    assert "outside today's plan" in body["detail"].lower()
+    assert stored_blocks(db_client) == []
 
 
-def test_zero_blocks_is_a_failure_not_an_empty_success(db_client: TestClient) -> None:
+def test_zero_blocks_is_rejected_not_replaced(db_client: TestClient) -> None:
     freeze(db_client)
     onboard(db_client)
     save_checkin(db_client)
     provider = install_provider(db_client, [plan_json(), plan_json()])
 
-    body = build(db_client)
+    body = build_failure(db_client)
 
     assert len(provider.calls) == 2
-    assert body["state"] == "ready"
-    assert body["fallback"]["reason"] == "empty_output"
-    assert body["summary"]["block_count"] > 0
+    assert "did not return any sessions" in body["detail"].lower()
+    assert stored_blocks(db_client) == []
 
 
-def test_malformed_output_follows_the_documented_retry_then_fallback_policy(
+def test_malformed_output_is_rejected_after_the_documented_retry(
     db_client: TestClient,
 ) -> None:
     freeze(db_client)
@@ -253,12 +299,11 @@ def test_malformed_output_follows_the_documented_retry_then_fallback_policy(
     save_checkin(db_client)
     provider = install_provider(db_client, ["this is not json", "still not json"])
 
-    body = build(db_client)
+    body = build_failure(db_client)
 
     assert len(provider.calls) == 2
-    assert body["fallback"]["reason"] == "malformed_output"
-    assert body["summary"]["block_count"] > 0
-    assert "could not read" in body["fallback"]["message"].lower()
+    assert "could not read" in body["detail"].lower()
+    assert stored_blocks(db_client) == []
 
 
 # --------------------------------------------------------------------- gates
@@ -509,7 +554,11 @@ def test_state_and_fallback_copy_has_no_persona_or_clinical_language() -> None:
         "you have",
         "sandra",
     )
-    copy = list(FALLBACK_MESSAGES.values()) + list(EMPTY_MESSAGES.values())
+    copy = (
+        list(FALLBACK_MESSAGES.values())
+        + list(AI_FAILURE_MESSAGES.values())
+        + list(EMPTY_MESSAGES.values())
+    )
 
     for sentence in copy:
         lowered = sentence.lower()

@@ -2,8 +2,8 @@
 
 Tests replace ``app.state.plan_service`` with a fake, so this module only has to
 answer one question: what should a real boot use? If no provider is configured,
-the service still exists and fails with a typed configuration error, which the
-pipeline turns into a deterministic fallback rather than a broken screen.
+the service still exists and fails with a typed configuration error. The plan
+pipeline surfaces that error instead of substituting a deterministic plan.
 """
 
 from __future__ import annotations

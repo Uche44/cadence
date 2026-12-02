@@ -1,4 +1,4 @@
-"""Plan generation: gates, provider policy, fallback, and persistence.
+"""Plan generation: gates, provider policy, strict rejection, and persistence.
 
 The package exports the vocabulary the API and the tests share. Nothing here
 knows about FastAPI; the HTTP shape lives in ``app.api.plan``.
@@ -6,6 +6,7 @@ knows about FastAPI; the HTTP shape lives in ``app.api.plan``.
 
 from app.plan.runtime import UnavailableProvider, build_plan_service
 from app.plan.service import (
+    AI_FAILURE_MESSAGES,
     COMPLETE_MESSAGE,
     EMPTY_MESSAGES,
     FALLBACK_MESSAGES,
@@ -24,6 +25,7 @@ from app.plan.service import (
 )
 
 __all__ = [
+    "AI_FAILURE_MESSAGES",
     "COMPLETE_MESSAGE",
     "EMPTY_MESSAGES",
     "FALLBACK_MESSAGES",

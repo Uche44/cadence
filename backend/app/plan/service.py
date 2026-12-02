@@ -7,10 +7,11 @@ state with an explanation, never a request to a model.
 
 The pipeline is deliberately boring:
 
-    gates → one generation → validate → one regeneration → validate → fallback
+    gates → one generation → validate → one regeneration → validate → reject
 
-A fallback is not a failure screen. It is a safe plan built from the same free
-windows and the same rules, so the user still gets something honest to do.
+A rejected plan is an error with a neutral explanation. It is never replaced by
+a deterministic substitute: the user either gets an AI plan that passed the
+safety gate, or an explicit reason to try again.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from app.db import BlockStatus, Checkin, Commitment, Plan, PlanBlock, PlanStatus
 from app.llm import (
     EnergyLevel,
     LLMBudgetExceeded,
+    LLMConfigurationError,
     LLMError,
     LLMParseError,
     LLMTimeoutError,
@@ -37,7 +39,6 @@ from app.onboarding.service import Snapshot, snapshot
 from app.safety.fallback import (
     NO_WINDOW_LONG_ENOUGH_REASON,
     NO_WINDOW_REASON,
-    build_fallback_plan,
 )
 from app.safety.models import EffectiveRules, Intensity
 from app.safety.registry import PackRegistry
@@ -91,7 +92,7 @@ class EmptyReason(StrEnum):
 
 
 class FallbackReason(StrEnum):
-    """Why the safe, deterministic plan was used instead of the model's."""
+    """Why AI generation was rejected. The plan is never replaced silently."""
 
     INTENSITY_ABOVE_CAP = "intensity_above_cap"
     BLOCKED_EXERCISE_TAG = "blocked_exercise_tag"
@@ -101,6 +102,7 @@ class FallbackReason(StrEnum):
     TIMEOUT = "timeout"
     PROVIDER_ERROR = "provider_error"
     BUDGET = "budget"
+    NOT_CONFIGURED = "not_configured"
 
 
 NO_CHECKIN_MESSAGE = (
@@ -148,9 +150,39 @@ FALLBACK_MESSAGES: dict[FallbackReason, str] = {
     ),
 }
 
+#: Strict mode: a rejected AI plan is an error, not a substitute plan. These
+#: messages explain the failure without pretending a plan was built.
+AI_FAILURE_MESSAGES: dict[FallbackReason, str] = {
+    FallbackReason.INTENSITY_ABOVE_CAP: (
+        "The AI planner proposed sessions above today's intensity limit, so they were not used. "
+        "Please try again."
+    ),
+    FallbackReason.BLOCKED_EXERCISE_TAG: (
+        "The AI planner proposed movements outside today's plan, so they were not used. "
+        "Please try again."
+    ),
+    FallbackReason.INVALID_PLAN: (
+        "The AI planner's plan did not fit today's limits, so it was not used. Please try again."
+    ),
+    FallbackReason.EMPTY_OUTPUT: ("The AI planner did not return any sessions. Please try again."),
+    FallbackReason.MALFORMED_OUTPUT: (
+        "The AI planner returned a response we could not read. Please try again."
+    ),
+    FallbackReason.TIMEOUT: "The AI planner took too long. Please try again.",
+    FallbackReason.PROVIDER_ERROR: (
+        "The AI planner is unavailable right now. Please try again in a moment."
+    ),
+    FallbackReason.BUDGET: (
+        "The AI planner exceeded its budget, so the plan was not used. Please try again."
+    ),
+    FallbackReason.NOT_CONFIGURED: (
+        "The AI planner is not configured yet. Set CADENCE_LLM_API_KEY and CADENCE_LLM_MODEL."
+    ),
+}
+
 #: Two attempts is the documented policy: the first result, then one
-#: regeneration, then the deterministic fallback. More would turn a bad model
-#: day into a bad user day.
+#: regeneration, then rejection. More would turn a bad model day into a bad
+#: user day.
 MAX_GENERATION_ATTEMPTS = 2
 
 #: Temporary positions keep the ``(plan_id, position)`` unique constraint happy
@@ -279,6 +311,22 @@ def read_plan(
             blocks=(),
             empty_reason=EmptyReason.NO_FREE_WINDOWS,
             message=EMPTY_MESSAGES[EmptyReason.NO_FREE_WINDOWS],
+            now_minute=minute,
+        )
+
+    if plan is not None and _rejected_by_ai(plan):
+        # Strict AI mode: a plan persisted by the old deterministic fallback is
+        # not a current plan. Ask for a fresh AI plan instead of showing it.
+        return _view(
+            day=day,
+            state=PlanState.EMPTY,
+            checkin=checkin,
+            plan=None,
+            commitments=tuple(checkin.commitments),
+            windows=windows,
+            blocks=(),
+            empty_reason=EmptyReason.NOT_GENERATED,
+            message=EMPTY_MESSAGES[EmptyReason.NOT_GENERATED],
             now_minute=minute,
         )
 
@@ -506,34 +554,15 @@ def generate_plan(
         )
         return _commit_and_read(session, user, registry, now, utc_offset_minutes)
 
-    fallback = build_fallback_plan(generation_windows, remaining_rules)
-    if fallback.blocks:
-        _persist_plan(
-            session,
-            checkin,
-            plan,
-            found,
-            completed=completed,
-            blocks=fallback.blocks,
-            fallback_reason=reason,
-            now=now,
-        )
-    else:
-        empty_reason = (
-            EmptyReason.NO_FREE_WINDOWS if not generation_windows else EmptyReason.WINDOWS_TOO_SHORT
-        )
-        _persist_plan(
-            session,
-            checkin,
-            plan,
-            found,
-            completed=completed,
-            blocks=(),
-            fallback_reason=empty_reason,
-            now=now,
-        )
-
-    return _commit_and_read(session, user, registry, now, utc_offset_minutes)
+    # Strict AI mode: never substitute a deterministic plan. Leave any existing
+    # completed blocks untouched and surface the failure to the caller so the
+    # user can retry the AI planner explicitly.
+    raise PlanError(
+        AI_FAILURE_MESSAGES[reason]
+        if reason is not None
+        else EMPTY_MESSAGES[EmptyReason.NOT_GENERATED],
+        status_code=502,
+    )
 
 
 # ------------------------------------------------------------------- pipeline
@@ -563,7 +592,7 @@ def _valid_candidate(
     rules: EffectiveRules,
     windows: tuple[TimeWindow, ...],
 ) -> tuple[tuple[CandidateBlock, ...] | None, FallbackReason | None]:
-    """Return validated blocks, or ``None`` plus the reason for the fallback.
+    """Return validated blocks, or ``None`` plus the reason they were rejected.
 
     The reason from the *last* attempt is the one shown. Earlier attempts are
     history, not something to explain to the user twice.
@@ -599,6 +628,8 @@ def _reason_for_error(error: LLMError) -> FallbackReason:
         return FallbackReason.TIMEOUT
     if isinstance(error, LLMBudgetExceeded):
         return FallbackReason.BUDGET
+    if isinstance(error, LLMConfigurationError):
+        return FallbackReason.NOT_CONFIGURED
     if isinstance(error, LLMParseError):
         return FallbackReason.MALFORMED_OUTPUT
     return FallbackReason.PROVIDER_ERROR
@@ -782,6 +813,17 @@ def _fallback_reason(plan: Plan) -> FallbackReason | None:
         return FallbackReason(plan.fallback_reason)
     except ValueError:
         return None
+
+
+def _rejected_by_ai(plan: Plan) -> bool:
+    """True for a plan the old deterministic fallback persisted.
+
+    Completed blocks are real history and stay visible; only a plan made
+    entirely of fallback rows is treated as not generated.
+    """
+    if _fallback_reason(plan) is None:
+        return False
+    return not any(block.status is BlockStatus.DONE for block in plan.blocks)
 
 
 def _empty_reason_from_plan(plan: Plan) -> EmptyReason:
