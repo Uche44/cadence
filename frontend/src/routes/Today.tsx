@@ -360,9 +360,11 @@ export function Today() {
 
       {data ? <RulesSummary rules={data.rules} /> : null}
 
-      <Link to="/checkin" className={pillButtonClasses({ fullWidth: true })}>
-        {plan?.state === 'ready' ? "Update today's check-in" : 'Morning check-in'}
-      </Link>
+      {plan?.state !== 'no_checkin' ? (
+        <Link to="/checkin" className={pillButtonClasses({ fullWidth: true })}>
+          {plan?.state === 'ready' ? "Update today's check-in" : 'Morning check-in'}
+        </Link>
+      ) : null}
     </div>
   )
 }
