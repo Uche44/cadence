@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 
 import { useHealth } from '../api/health'
 import { BottomNav } from '../components/BottomNav'
+import { Logo } from '../components/Logo'
 import { DESTINATION_PATHS } from '../components/navigation'
 import { StatusBadge } from '../components/StatusBadge'
 import type { StatusTone } from '../components/StatusBadge'
@@ -49,8 +50,9 @@ export function AppShell({ children }: AppShellProps) {
         <header className="flex items-center justify-between gap-4">
           <Link
             to="/"
-            className="inline-flex min-h-12 items-center text-headline-lg text-ink-heading no-underline"
+            className="inline-flex min-h-12 items-center gap-2.5 text-headline-lg text-ink-heading no-underline"
           >
+            <Logo size={36} className="rounded-lg" />
             Cadence
           </Link>
           {!online || health.state !== 'connected' ? (

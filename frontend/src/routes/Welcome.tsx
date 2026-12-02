@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 
-import pebbles from '../assets/cadence-pebbles.png'
 import { Tag } from '../components/Chip'
+import { Logo } from '../components/Logo'
 import { pillButtonClasses } from '../components/buttonStyles'
 import {
   BoltIcon,
@@ -25,8 +25,8 @@ export function Welcome() {
       className="flex flex-col items-center gap-5 py-5 text-center"
       aria-labelledby="welcome-heading"
     >
-      <div className="inline-flex items-center gap-3 rounded-pill bg-surface px-6 py-2 shadow-card">
-        <LeafIcon width={22} height={22} aria-hidden="true" />
+      <div className="inline-flex items-center gap-3 rounded-pill bg-surface px-5 py-2 shadow-card">
+        <Logo size={32} className="rounded-lg" />
         <span className="text-display-mobile text-ink-heading">Cadence</span>
       </div>
 
@@ -40,15 +40,7 @@ export function Welcome() {
       </p>
 
       <div className="flex w-full justify-center">
-        <img
-          src={pebbles}
-          alt=""
-          width={256}
-          height={256}
-          loading="eager"
-          decoding="async"
-          className="h-auto w-[min(16rem,72%)]"
-        />
+        <Logo size={224} className="rounded-[2rem]" />
       </div>
 
       <div className="-mt-8 flex w-full justify-between px-1">
