@@ -16,8 +16,8 @@ function CheckingStop() {
  * Routes that could offer movement are closed while a stop is active.
  *
  * `/stop`, `/checkin`, and `/profile` stay reachable on purpose: the user must
- * be able to see the stop, re-check in if the red flag has passed, and add an
- * emergency contact. Nothing that could present a session gets through.
+ * be able to see the stop, re-check in if the red flag has passed, and update
+ * their setup. Nothing that could present a session gets through.
  */
 export function RequireNotStopped({ children }: { children: ReactNode }) {
   const { status, data, error, refresh } = useStop()

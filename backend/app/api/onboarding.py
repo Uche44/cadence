@@ -101,9 +101,6 @@ class ProfileOut(BaseModel):
     wake_minute: int
     bed_minute: int
     doctor_clearance: bool
-    emergency_contact_name: str | None
-    emergency_contact_phone: str | None
-    emergency_contact_relationship: str | None
 
 
 class RulesOut(BaseModel):
@@ -174,9 +171,6 @@ def onboarding_state(session: Session, user: User, registry: PackRegistry) -> On
             wake_minute=profile.wake_minute,
             bed_minute=profile.bed_minute,
             doctor_clearance=profile.doctor_clearance,
-            emergency_contact_name=profile.emergency_contact_name,
-            emergency_contact_phone=profile.emergency_contact_phone,
-            emergency_contact_relationship=profile.emergency_contact_relationship,
         ),
         rules=RulesOut(
             pack_ids=list(found.rules.pack_ids),

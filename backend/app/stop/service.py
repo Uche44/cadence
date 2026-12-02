@@ -14,8 +14,8 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import Checkin, Plan, PlanStatus, Profile, SymptomNote, User
-from app.stop.contacts import EmergencyContact, emergency_contact, emergency_guidance
+from app.db import Checkin, Plan, PlanStatus, SymptomNote, User
+from app.stop.contacts import emergency_guidance
 
 MAX_SYMPTOM_NOTE: int = 2000
 
@@ -28,7 +28,6 @@ class StopError(ValueError):
 class StopView:
     checkin: Checkin | None
     active: bool
-    contact: EmergencyContact | None
     emergency_guidance: str
     notes: list[SymptomNote]
 
@@ -152,16 +151,13 @@ def add_note(
 def stop_view(
     session: Session,
     user: User,
-    profile: Profile,
     checkin: Checkin | None,
 ) -> StopView:
-    contact = emergency_contact(profile)
     return StopView(
         checkin=checkin,
         active=(
             checkin is not None and checkin.stopped_at is not None and checkin.rested_at is None
         ),
-        contact=contact,
-        emergency_guidance=emergency_guidance(contact),
+        emergency_guidance=emergency_guidance(),
         notes=notes_for(session, user.id),
     )

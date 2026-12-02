@@ -5,7 +5,14 @@ import { fetchPlan, generatePlan } from '../api/plan'
 import type { PlanBlock, PlanData } from '../api/plan'
 import { pillButtonClasses } from '../components/buttonStyles'
 import { Card, CardTitle } from '../components/Card'
-import { AlertTriangleIcon, CheckIcon, ChevronRightIcon } from '../components/icons'
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  SparkleIcon,
+} from '../components/icons'
+import { cn } from '../lib/cn'
 import { useOnboarding } from '../onboarding/context'
 import { formatTime } from '../onboarding/time'
 
@@ -15,6 +22,17 @@ const INTENSITY_LABEL: Record<string, string> = {
   low: 'Light',
   moderate: 'Gentle',
   vigorous: 'Energetic',
+}
+
+const INTENSITY_TONE: Record<string, string> = {
+  low: 'bg-mint-soft text-success-ink',
+  moderate: 'bg-lavender-soft text-accent-strong',
+  vigorous: 'bg-apricot-soft text-warning-ink',
+}
+
+const STATUS_TONE: Record<string, string> = {
+  done: 'bg-mint-soft text-success-ink',
+  skipped: 'bg-canvas-sunken text-muted',
 }
 
 function sessionLabel(count: number): string {
@@ -317,36 +335,55 @@ export function Today() {
 
                 <ul className="flex flex-col gap-2">
                   {plan.blocks.map((block) => {
-                    const done = statusLabel(block)
+                    const status = statusLabel(block)
                     return (
                       <li
                         key={block.id}
-                        className="flex items-start gap-3 rounded-lg bg-surface p-4 shadow-card"
+                        className="flex flex-col gap-3 rounded-lg bg-surface p-4 shadow-card"
                       >
-                        <span
-                          aria-hidden="true"
-                          className="mt-0.5 h-10 w-1.5 shrink-0 rounded-pill bg-ink"
-                        />
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <p className="text-label-sm uppercase tracking-wide text-muted">
-                            {INTENSITY_LABEL[block.intensity] ?? block.intensity} •{' '}
-                            {block.duration_minutes} min
-                          </p>
-                          <p className="text-label-lg text-ink">{block.title}</p>
-                          <p className="text-body-sm text-muted">
-                            {formatTime(block.start_minute)} – {formatTime(block.end_minute)}
-                          </p>
-                          {block.linked_interest ? (
-                            <p className="text-body-sm text-accent-strong">
-                              Paired with: {block.linked_interest}
-                            </p>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 flex-col gap-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={cn(
+                                  'inline-flex items-center rounded-pill px-2.5 py-1 text-label-sm font-semibold',
+                                  INTENSITY_TONE[block.intensity] ?? 'bg-lavender-soft text-ink',
+                                )}
+                              >
+                                {INTENSITY_LABEL[block.intensity] ?? block.intensity}
+                              </span>
+                              <span className="text-label-sm text-muted">
+                                {block.duration_minutes} min
+                              </span>
+                            </div>
+                            <p className="text-headline-sm text-ink">{block.title}</p>
+                          </div>
+                          {status ? (
+                            <span
+                              className={cn(
+                                'inline-flex shrink-0 items-center gap-1 rounded-pill px-2.5 py-1 text-label-sm font-semibold',
+                                STATUS_TONE[block.status] ?? 'bg-canvas-sunken text-muted',
+                              )}
+                            >
+                              {block.status === 'done' ? (
+                                <CheckIcon width={13} height={13} aria-hidden="true" />
+                              ) : null}
+                              {status}
+                            </span>
                           ) : null}
                         </div>
-                        {done ? (
-                          <span className="shrink-0 rounded-pill bg-lavender-soft px-3 py-1 text-label-sm text-accent-strong">
-                            {done}
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-body-sm text-muted">
+                          <span className="inline-flex items-center gap-1.5">
+                            <ClockIcon width={15} height={15} aria-hidden="true" />
+                            {formatTime(block.start_minute)} – {formatTime(block.end_minute)}
                           </span>
-                        ) : null}
+                          {block.linked_interest ? (
+                            <span className="inline-flex items-center gap-1.5 text-accent-strong">
+                              <SparkleIcon width={15} height={15} aria-hidden="true" />
+                              Paired with {block.linked_interest}
+                            </span>
+                          ) : null}
+                        </div>
                       </li>
                     )
                   })}

@@ -207,6 +207,20 @@ describe('log-in screen', () => {
     expect(await screen.findByText(/that email and password do not match/i)).toBeInTheDocument()
   })
 
+  it('lets the password be revealed and hidden again', async () => {
+    installFakeApi({ me: null })
+    renderAt('/login')
+
+    const password = await screen.findByLabelText('Password')
+    expect(password).toHaveAttribute('type', 'password')
+
+    await userEvent.click(screen.getByRole('button', { name: /show password/i }))
+    expect(password).toHaveAttribute('type', 'text')
+
+    await userEvent.click(screen.getByRole('button', { name: /hide password/i }))
+    expect(password).toHaveAttribute('type', 'password')
+  })
+
   it('requires both fields before calling the API', async () => {
     const fetchMock = installFakeApi({ me: null })
     renderAt('/login')

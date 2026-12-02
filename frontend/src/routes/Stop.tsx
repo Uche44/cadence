@@ -116,8 +116,6 @@ export function StopScreen() {
     }
   }
 
-  const contact = data.emergency_contact
-
   return (
     <div className="flex flex-col gap-5 py-1">
       <header className="flex flex-col items-center gap-3 text-center">
@@ -156,46 +154,8 @@ export function StopScreen() {
       </Card>
 
       <Card>
-        <CardTitle>Emergency contact</CardTitle>
-        {contact ? (
-          <>
-            <p className="mt-1 text-body-md text-ink">
-              {contact.name}
-              {contact.relationship ? (
-                <span className="text-muted"> ({contact.relationship})</span>
-              ) : null}
-            </p>
-            <p className="text-body-sm text-muted">{contact.phone}</p>
-            <a
-              href={contact.tel}
-              aria-label={`Quick dial ${contact.name}`}
-              className={pillButtonClasses({
-                variant: 'danger',
-                fullWidth: true,
-                size: 'lg',
-                className: 'mt-3',
-              })}
-            >
-              <HeartIcon width={20} height={20} aria-hidden="true" />
-              Call {contact.name}
-            </a>
-            <p className="mt-2 text-body-sm text-muted">{data.emergency_guidance}</p>
-          </>
-        ) : (
-          <>
-            <p className="mt-1 text-body-md text-ink">{data.emergency_guidance}</p>
-            <Link
-              to="/profile"
-              className={pillButtonClasses({
-                variant: 'secondary',
-                fullWidth: true,
-                className: 'mt-3',
-              })}
-            >
-              Add an emergency contact
-            </Link>
-          </>
-        )}
+        <CardTitle>If you need help</CardTitle>
+        <p className="mt-1 text-body-md text-ink">{data.emergency_guidance}</p>
       </Card>
 
       <PillButton

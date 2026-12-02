@@ -23,7 +23,6 @@ from app.onboarding.service import snapshot
 from app.safety.models import EffectiveRules
 from app.safety.registry import PackRegistry
 from app.safety.validation import STOP_GUIDANCE, red_flag_stop
-from app.stop.contacts import EmergencyContact
 from app.stop.service import (
     MAX_SYMPTOM_NOTE,
     StopError,
@@ -68,13 +67,6 @@ class NoteRequest(BaseModel):
 # ------------------------------------------------------------------ responses
 
 
-class EmergencyContactOut(BaseModel):
-    name: str
-    relationship: str | None
-    phone: str
-    tel: str
-
-
 class SymptomNoteOut(BaseModel):
     id: str
     note: str
@@ -91,7 +83,6 @@ class StopStateOut(BaseModel):
     red_flag_symptoms: list[str]
     matched: list[str]
     guidance: str
-    emergency_contact: EmergencyContactOut | None
     emergency_guidance: str
     notes: list[SymptomNoteOut]
 
@@ -111,17 +102,6 @@ def _unique(values: list[str]) -> list[str]:
     return ordered
 
 
-def _contact_out(contact: EmergencyContact | None) -> EmergencyContactOut | None:
-    if contact is None:
-        return None
-    return EmergencyContactOut(
-        name=contact.name,
-        relationship=contact.relationship,
-        phone=contact.phone,
-        tel=contact.tel,
-    )
-
-
 def _matched(checkin: Checkin | None, rules: EffectiveRules) -> list[str]:
     if checkin is None:
         return []
@@ -139,7 +119,7 @@ def _state(
     found = snapshot(session, user, registry)
     day = local_today(now, utc_offset_minutes)
     checkin = get_checkin(session, user.id, day)
-    view = stop_view(session, user, found.profile, checkin)
+    view = stop_view(session, user, checkin)
 
     return StopStateOut(
         date=day,
@@ -151,7 +131,6 @@ def _state(
         red_flag_symptoms=_unique(list(found.rules.red_flags)),
         matched=_matched(checkin, found.rules),
         guidance=STOP_GUIDANCE,
-        emergency_contact=_contact_out(view.contact),
         emergency_guidance=view.emergency_guidance,
         notes=[
             SymptomNoteOut(id=note.id, note=note.note, recorded_at=note.recorded_at)

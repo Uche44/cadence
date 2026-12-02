@@ -3,13 +3,6 @@
 import { request } from './auth'
 import { localOffsetMinutes } from './checkin'
 
-export interface StopEmergencyContact {
-  name: string
-  relationship: string | null
-  phone: string
-  tel: string
-}
-
 export interface SymptomNote {
   id: string
   note: string
@@ -26,7 +19,6 @@ export interface StopState {
   red_flag_symptoms: string[]
   matched: string[]
   guidance: string
-  emergency_contact: StopEmergencyContact | null
   emergency_guidance: string
   notes: SymptomNote[]
 }

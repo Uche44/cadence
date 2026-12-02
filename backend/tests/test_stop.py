@@ -1,8 +1,8 @@
-"""The red-flag stop path: stop, rest, contact, and notes.
+"""The red-flag stop path: stop, rest, guidance, and notes.
 
 These tests are deliberately strict about the promises made on the stop screen:
-the day is preserved, nothing is recommended, the contact link dials, and rest
-is never recorded as a failure.
+the day is preserved, nothing is recommended, emergency guidance is generic, and
+rest is never recorded as a failure.
 """
 
 from __future__ import annotations
@@ -69,23 +69,6 @@ def stop_state(client: TestClient, offset: int = 0) -> dict:
     response = client.get("/api/stop", params={"utc_offset_minutes": offset})
     assert response.status_code == 200, response.text
     return response.json()
-
-
-def set_contact(
-    client: TestClient,
-    *,
-    name: str | None = "David Jenkins",
-    phone: str | None = "(555) 019-2834",
-    relationship: str | None = "Spouse",
-):
-    return client.put(
-        "/api/profile",
-        json={
-            "emergency_contact_name": name,
-            "emergency_contact_phone": phone,
-            "emergency_contact_relationship": relationship,
-        },
-    )
 
 
 def only_checkin(client: TestClient) -> Checkin:
@@ -205,45 +188,10 @@ def test_stop_copy_avoids_diagnosis_dosage_and_treatment_language(
         assert forbidden not in copy
 
 
-# ------------------------------------------------------------- emergency contact
+# ------------------------------------------------------------- emergency guidance
 
 
-def test_an_emergency_contact_renders_with_a_dialable_tel_link(
-    db_client: TestClient,
-) -> None:
-    onboard(db_client)
-    assert set_contact(db_client).status_code == 200
-    save(db_client, checkin_payload(symptoms=["Chest pain or pressure"]))
-
-    contact = stop_state(db_client)["emergency_contact"]
-
-    assert contact is not None
-    assert contact["name"] == "David Jenkins"
-    assert contact["relationship"] == "Spouse"
-    assert contact["phone"] == "(555) 019-2834"
-    assert contact["tel"] == "tel:5550192834"
-
-
-def test_a_country_code_is_preserved_in_the_tel_link(db_client: TestClient) -> None:
-    onboard(db_client)
-    assert (
-        set_contact(
-            db_client,
-            name="Mum",
-            phone="+44 (0)20 7946 0958",
-            relationship="Mother",
-        ).status_code
-        == 200
-    )
-    save(db_client, checkin_payload(symptoms=["Chest pain or pressure"]))
-
-    contact = stop_state(db_client)["emergency_contact"]
-
-    assert contact is not None
-    assert contact["tel"] == "tel:+4402079460958"
-
-
-def test_without_a_contact_the_screen_falls_back_to_local_emergency_services(
+def test_the_stop_points_to_local_emergency_services_without_a_personal_contact(
     db_client: TestClient,
 ) -> None:
     onboard(db_client)
@@ -251,18 +199,9 @@ def test_without_a_contact_the_screen_falls_back_to_local_emergency_services(
 
     body = stop_state(db_client)
 
-    assert body["emergency_contact"] is None
+    assert "emergency_contact" not in body
     assert body["emergency_guidance"]
     assert "local emergency services" in body["emergency_guidance"].lower()
-
-
-def test_a_phone_number_that_cannot_be_dialled_is_rejected(db_client: TestClient) -> None:
-    onboard(db_client)
-
-    response = set_contact(db_client, phone="--")
-
-    assert response.status_code == 422
-    assert "phone" in response.text
 
 
 # --------------------------------------------------------------------- rest

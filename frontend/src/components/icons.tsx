@@ -9,6 +9,8 @@ import {
   Check,
   Clock,
   Drop,
+  Eye,
+  EyeSlash,
   Heart,
   House,
   Leaf,
@@ -70,3 +72,5 @@ export const SparkleIcon = makeIcon(Sparkle)
 export const HeartIcon = makeIcon(Heart)
 export const ShieldIcon = makeIcon(Shield)
 export const LeafIcon = makeIcon(Leaf)
+export const EyeIcon = makeIcon(Eye)
+export const EyeSlashIcon = makeIcon(EyeSlash)

@@ -44,39 +44,14 @@ describe('red-flag stop path', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows an emergency contact with a dialable tel link', async () => {
-    installFakeApi({
-      me: TEST_USER,
-      onboarding: completeOnboarding(
-        {},
-        {
-          emergency_contact_name: 'David Jenkins',
-          emergency_contact_phone: '(555) 019-2834',
-          emergency_contact_relationship: 'Spouse',
-        },
-      ),
-      stop: STOPPED,
-    })
-    renderAt('/stop')
-
-    const call = await screen.findByRole('link', { name: /quick dial david jenkins/i })
-
-    expect(call).toHaveAttribute('href', 'tel:5550192834')
-    expect(screen.getByText(/spouse/i)).toBeInTheDocument()
-    expect(screen.getByText(/\(555\) 019-2834/)).toBeInTheDocument()
-  })
-
-  it('falls back to explicit local emergency-services guidance', async () => {
+  it('shows explicit local emergency-services guidance', async () => {
     installFakeApi({ me: TEST_USER, onboarding: completeOnboarding(), stop: STOPPED })
     renderAt('/stop')
 
     expect(
       await screen.findByText(/call your local emergency services number now/i),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /add an emergency contact/i })).toHaveAttribute(
-      'href',
-      '/profile',
-    )
+    expect(screen.queryByText(/emergency contact/i)).not.toBeInTheDocument()
   })
 
   it('cannot be bypassed by navigating to today or the plan', async () => {
@@ -135,23 +110,5 @@ describe('red-flag stop path', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: /your day, at your pace/i }),
     ).toBeInTheDocument()
-  })
-
-  it('saves an emergency contact from the profile and shows it on the stop screen', async () => {
-    installFakeApi({ me: TEST_USER, onboarding: completeOnboarding(), stop: STOPPED })
-    const profile = renderAt('/profile')
-
-    await screen.findByRole('heading', { level: 1, name: /your setup/i })
-    await userEvent.type(screen.getByLabelText('Name'), 'David Jenkins')
-    await userEvent.type(screen.getByLabelText('Relationship'), 'Spouse')
-    await userEvent.type(screen.getByLabelText('Phone'), '(555) 019-2834')
-    await userEvent.click(screen.getByRole('button', { name: /save emergency contact/i }))
-
-    expect(await screen.findByText(/emergency contact saved/i)).toBeInTheDocument()
-    profile.unmount()
-
-    renderAt('/stop')
-    const call = await screen.findByRole('link', { name: /quick dial david jenkins/i })
-    expect(call).toHaveAttribute('href', 'tel:5550192834')
   })
 })

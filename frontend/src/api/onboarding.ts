@@ -17,9 +17,6 @@ export interface OnboardingProfile {
   wake_minute: number
   bed_minute: number
   doctor_clearance: boolean
-  emergency_contact_name: string | null
-  emergency_contact_phone: string | null
-  emergency_contact_relationship: string | null
 }
 
 export interface OnboardingRules {
@@ -96,9 +93,6 @@ export interface ProfilePatch {
   wake_minute?: number
   bed_minute?: number
   doctor_clearance?: boolean
-  emergency_contact_name?: string | null
-  emergency_contact_phone?: string | null
-  emergency_contact_relationship?: string | null
 }
 
 const STEP_PATHS = [

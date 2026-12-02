@@ -197,9 +197,6 @@ const COMPLETE_PROFILE: OnboardingData['profile'] = {
   wake_minute: 390,
   bed_minute: 1335,
   doctor_clearance: false,
-  emergency_contact_name: null,
-  emergency_contact_phone: null,
-  emergency_contact_relationship: null,
 }
 
 export function completeOnboarding(
@@ -696,23 +693,8 @@ export function installFakeApi({
     }
   }
 
-  const emergencyContact = (): StopState['emergency_contact'] => {
-    const profile = current().profile
-    const phone = profile.emergency_contact_phone?.trim() ?? ''
-    const digits = phone.replace(/\D/g, '')
-    if (digits.length < 3) return null
-    const normalized = phone.startsWith('+') ? `+${digits}` : digits
-    return {
-      name: profile.emergency_contact_name?.trim() || 'Emergency contact',
-      relationship: profile.emergency_contact_relationship?.trim() || null,
-      phone,
-      tel: `tel:${normalized}`,
-    }
-  }
-
   const stopState = (): StopState => {
     const base = checkinState()
-    const contact = emergencyContact()
     return {
       date: base.date,
       active: stop.stoppedAt !== null && stop.restedAt === null,
@@ -725,10 +707,8 @@ export function installFakeApi({
       guidance:
         base.red_flag?.guidance ??
         'Stop for today. If these symptoms are severe, or do not settle within a few minutes, seek medical help.',
-      emergency_contact: contact,
-      emergency_guidance: contact
-        ? `Call ${contact.name} now. If you cannot reach them, call your local emergency services.`
-        : 'No emergency contact is saved. Call your local emergency services number now. If you cannot, ask someone nearby to call for you.',
+      emergency_guidance:
+        'Call your local emergency services number now. If you cannot, ask someone nearby to call for you.',
       notes: stop.notes,
     }
   }

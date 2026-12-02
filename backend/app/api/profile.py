@@ -26,7 +26,6 @@ from app.onboarding.service import (
     rules_fingerprint,
 )
 from app.safety.registry import PackRegistry
-from app.stop.contacts import normalize_phone
 
 router = APIRouter(
     prefix="/profile",
@@ -42,9 +41,6 @@ class ProfileUpdate(BaseModel):
     wake_minute: int | None = Field(default=None, ge=0, le=1439)
     bed_minute: int | None = Field(default=None, ge=1, le=1439)
     doctor_clearance: bool | None = None
-    emergency_contact_name: str | None = Field(default=None, max_length=120)
-    emergency_contact_phone: str | None = Field(default=None, max_length=40)
-    emergency_contact_relationship: str | None = Field(default=None, max_length=60)
 
     @field_validator("interests")
     @classmethod
@@ -55,26 +51,6 @@ class ProfileUpdate(BaseModel):
     @classmethod
     def _equipment_is_known(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else canonicalize_equipment(value)
-
-    @field_validator("emergency_contact_name", "emergency_contact_relationship")
-    @classmethod
-    def _contact_text_is_clean(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = " ".join(value.split()).strip()
-        return cleaned or None
-
-    @field_validator("emergency_contact_phone")
-    @classmethod
-    def _phone_is_dialable(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned:
-            return None
-        if normalize_phone(cleaned) is None:
-            raise ValueError("Enter a phone number with at least three digits.")
-        return cleaned
 
 
 @router.put("", response_model=OnboardingOut)
@@ -106,12 +82,6 @@ def update_profile(
             profile.bed_minute = payload.bed_minute
         if payload.doctor_clearance is not None:
             profile.doctor_clearance = payload.doctor_clearance
-        if "emergency_contact_name" in payload.model_fields_set:
-            profile.emergency_contact_name = payload.emergency_contact_name
-        if "emergency_contact_phone" in payload.model_fields_set:
-            profile.emergency_contact_phone = payload.emergency_contact_phone
-        if "emergency_contact_relationship" in payload.model_fields_set:
-            profile.emergency_contact_relationship = payload.emergency_contact_relationship
 
         if profile.bed_minute <= profile.wake_minute:
             raise HTTPException(
