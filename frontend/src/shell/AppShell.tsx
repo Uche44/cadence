@@ -53,9 +53,11 @@ export function AppShell({ children }: AppShellProps) {
           >
             Cadence
           </Link>
-          <StatusBadge tone={online ? HEALTH_TONE[health.state] : 'warning'}>
-            {online ? health.label : 'Offline'}
-          </StatusBadge>
+          {!online || health.state !== 'connected' ? (
+            <StatusBadge tone={online ? HEALTH_TONE[health.state] : 'warning'}>
+              {online ? health.label : 'Offline'}
+            </StatusBadge>
+          ) : null}
         </header>
       )}
       {!online ? (

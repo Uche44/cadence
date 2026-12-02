@@ -64,7 +64,9 @@ describe('application shell', () => {
   it('reports a lost connection without breaking the screen', async () => {
     installFakeApi({ me: TEST_USER })
     renderAt('/today')
-    await screen.findByText('Connected')
+    await screen.findByRole('heading', { level: 1, name: /your day/i })
+
+    expect(screen.queryByText('Connected')).not.toBeInTheDocument()
 
     const { act } = await import('@testing-library/react')
     act(() => {
